@@ -28,8 +28,8 @@ with sync_playwright() as p:
         pg.goto(f'file://{ROOT}/app/assets/menu/index.html'); pg.wait_for_timeout(700)
         pg.screenshot(path=f'/home/claude/test/menu_{name}.png')
         if mode == 'pause':
-            pg.evaluate("pad('down')"); pg.evaluate("pad('down')"); pg.evaluate("pad('ok')"); pg.wait_for_timeout(500)
-            pg.screenshot(path='/home/claude/test/menu_load.png')
+            pg.evaluate("pad('down')"); pg.evaluate("pad('ok')"); pg.wait_for_timeout(500)          # SAVE STATES (0.60: one page)
+            pg.screenshot(path='/home/claude/test/menu_states.png')
             pg.evaluate("pad('back')")
             pg.evaluate("pad('down')")
             pg.evaluate("pad('ok')"); pg.wait_for_timeout(300)

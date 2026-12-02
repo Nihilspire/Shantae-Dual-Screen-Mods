@@ -31,7 +31,7 @@ import java.util.zip.CRC32;
  * the font and the signposts.
  */
 public class MainActivity extends Activity {
-    static final String VERSION = "0.12";
+    static final String VERSION = "0.20";
     static final long ROM_CRC = 0xE994B59BL;
     static final int PICK_ROM = 1;
 

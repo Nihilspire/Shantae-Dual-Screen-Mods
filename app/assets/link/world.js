@@ -71,7 +71,6 @@
     'SNAIL WASTELAND': ['RAIN STORM RIVER', 'ZOMBIE SWAMP'],
     'ZOMBIE SWAMP': ['SNAIL WASTELAND', 'GHOST FOREST'],
     'GHOST FOREST': ['ZOMBIE SWAMP', 'ARCHER FOREST'],
-    'ZOMBIE CARAVAN GATES': ['GHOST FOREST', 'ARCHER FOREST'],
     'ARCHER FOREST': ['GHOST FOREST', 'MOUNT POINTY'],
     'MOUNT POINTY': ['ARCHER FOREST', 'EAGLE WASTELAND'],
     'EAGLE WASTELAND': ['MOUNT POINTY', 'MUD BOG'],
@@ -81,6 +80,19 @@
     'LADIES DESERT': ['OASIS TOWN GATES', null],
     'MENS DESERT': [null, 'NAGA WASTELAND'],
     'NAGA WASTELAND': ['MENS DESERT', 'SCUTTLE TOWN GATES']
+  };
+  // The Zombie Caravan (Shantae Link 0.15; SHANTAE-RAM.md "Zombie Caravan"): at night its gates take the place of one of
+  // four edges, $CAB9 = 1-4. The left area's right edge and the right area's left edge lead to the gates, and the gates'
+  // own edges lead back to the two (played in the emulator). A new game puts it at 4.
+  var CARAVAN = [null, ['MENS DESERT', 'NAGA WASTELAND'], ['EAGLE WASTELAND', 'MUD BOG'],
+                 ['RAIN STORM RIVER', 'SNAIL WASTELAND'], ['GHOST FOREST', 'ARCHER FOREST']];
+  W.CARAVAN = CARAVAN;
+  W.CARAVAN_SHORT = [null, 'MENS DESERT / NAGA', 'EAGLE / MUD BOG', 'RAIN STORM / SNAIL', 'GHOST / ARCHER'];
+  /** cv = shantae.js's st.caravan, or nothing: the spot its gates are on tonight (0 = not known yet: it moves to one of
+   *  the other three), and the spot it was on. */
+  W.caravan = function (cv) {
+    var at = cv && CARAVAN[cv.spot] ? cv.spot : 4;
+    return { at: cv && cv.started && (cv.due || !cv.night) ? 0 : at, was: at };
   };
   // cave n: where its two ends (sides 1 and 2) come out (decoded from the warp tables)
   var CAVES = {
@@ -128,8 +140,8 @@
     if (!r && L) return { name: L.name, kind: 'labyrinth', cave: 0, lab: L };
     return r ? { name: r[0], kind: r[1], cave: r[2] || 0 } : null;
   };
-  /** Lines describing where this room leads. */
-  W.links = function (room) {
+  /** Lines describing where this room leads (cv: shantae.js's st.caravan, for the Zombie Caravan's gates). */
+  W.links = function (room, cv) {
     var out = [];
     if (!room) return out;
     if (room.kind === 'town') return [['GATES', room.town.name + ' GATES']];
@@ -141,11 +153,14 @@
       if (c[1]) out.push(['2', c[1]]);
       return out;
     }
-    var e = EDGE[room.name];
+    var cw = W.caravan(cv), e = room.name === 'ZOMBIE CARAVAN GATES' ? CARAVAN[cw.was] : EDGE[room.name];
     if (e && e[0]) out.push(['<', e[0]]);
     if (e && e[1]) out.push(['>', e[1]]);
     if (room.name === 'EAGLE WASTELAND') out.push(['SIDE', 'BANDIT TOWN GATES']);
-    if (room.name === 'GHOST FOREST') out.push(['NIGHT', 'ZOMBIE CARAVAN GATES']);
+    for (var s = 1; s <= 4; s++) {                     // the caravan's edge at night: tonight's, or the three it may move to
+      var side = CARAVAN[s].indexOf(room.name);
+      if (side >= 0 && (cw.at ? s === cw.at : s !== cw.was)) out.push([side ? 'NIGHT<' : 'NIGHT>', cw.at ? 'CARAVAN GATES' : 'MAYBE CARAVAN']);
+    }
     if (DOORS[room.name]) out.push(['DOOR', DOORS[room.name]]);
     Object.keys(CAVES).forEach(function (n) {
       var c = CAVES[n], i = c.indexOf(room.name);

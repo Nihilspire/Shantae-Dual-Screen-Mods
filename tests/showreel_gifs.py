@@ -135,7 +135,7 @@ def menu_pages(b):
     pg = b.new_page(viewport={'width': SW, 'height': SH})
     pg.add_init_script(MH.init('pause'))
     pg.goto('file://' + ROOT + '/app/assets/menu/index.html'); pg.wait_for_timeout(600)
-    for k in ['down'] * 3 + ['ok', 'down', 'ok']: pg.evaluate("pad('%s')" % k)
+    for k in ['down'] * 2 + ['ok', 'down', 'ok']: pg.evaluate("pad('%s')" % k)      # 0.60: SETTINGS is the third row
     pg.wait_for_timeout(250); pg.screenshot(path=W + '/m1.png')
     pg.evaluate("pad('ok')"); pg.wait_for_timeout(250); pg.screenshot(path=W + '/m2.png')
     pg.close()

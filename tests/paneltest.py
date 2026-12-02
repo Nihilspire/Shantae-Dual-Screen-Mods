@@ -73,14 +73,14 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.add_init_script(MH.init('pause'))
     pg.goto('file://' + ROOT + '/app/assets/menu/index.html'); pg.wait_for_timeout(600)
-    for k in ['down'] * 3 + ['ok', 'down', 'ok']: pg.evaluate("pad('%s')" % k)
+    for k in ['down'] * 2 + ['ok', 'down', 'ok']: pg.evaluate("pad('%s')" % k)      # 0.60: SETTINGS is the third row
     pg.wait_for_timeout(200)
     if OUT: pg.screenshot(path=OUT + '/menu screens second.png')
     pg.evaluate("pad('ok')"); pg.wait_for_timeout(200)
     one = pg.evaluate('S.layout')
     if OUT: pg.screenshot(path=OUT + '/menu screens single.png')
-    # with one screen chosen: LAYOUT, then BACK straight after
-    pg.evaluate("pad('down')"); pg.evaluate("pad('ok')"); pg.wait_for_timeout(200)
+    # with one screen chosen: LAYOUT, LINK BUTTONS (0.48), then BACK
+    pg.evaluate("pad('down')"); pg.evaluate("pad('down')"); pg.evaluate("pad('ok')"); pg.wait_for_timeout(200)
     pg.evaluate("pad('ok')"); pg.evaluate("pad('ok')"); pg.wait_for_timeout(200)     # back on SCREENS: in, and change it again
     two = pg.evaluate('S.layout')
     print('LAYOUT row sets', one, 'then, back in and again,', two, 'page errors', errs or 'none')

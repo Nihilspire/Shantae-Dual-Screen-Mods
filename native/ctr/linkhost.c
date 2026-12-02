@@ -2,12 +2,22 @@
  * frames with link_work() every frame (as the 3DS frontend does), applies taps, and writes the Link screen as a PPM.
  *   linkhost ROM STATE OUT.ppm [frames] [script] [select 0|1]
  * script: ";"-separated steps, each "t:X,Y" (tap), "p:BITS:N" (hold Game Boy pad bits for N frames), "r:N" (run N
- * frames). The picture uses the ROM's font and the game's graphics: keep it out of chat. */
+ * frames), "P:ADDR,VAL" (poke, hex), "W:N" (the Link screen's per-frame work N times, no game frame), "S:A,B" (swap object
+ * nodes A and B). TEXT=1 prints every drawing's strings (a "DRAW" line, then "T x y colour size |text|" per string; the
+ * colour is an index of COL). The picture uses
+ * the ROM's font and the game's graphics: keep it out of chat.
+ * The menu (0.26, as main.c, over slots.c's files at SLOTS=base, default /tmp/linkhost/shantae): "g:1" taps the gear,
+ * "m:X,Y" taps the menu, "K:N" a menu button (MKEY_*: 0 up 1 down 2 left 3 right 4 A), "b:1" is B, "C:MS" moves the menu's
+ * clock on, "q:s" / "q:l" are L+X / L+Y. While it's open, each step draws it ("DRAW MENU" with TEXT=1). NOW=seconds sets
+ * the clock TODAY counts from, VIEW=268 WIDE VIEW's width. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <sys/stat.h>
 #include "../gbcore.h"
 #include "linkscr.h"
+#include "slots.h"
 
 /* what the desktop core build expects from its frontend (drive.c has the real tracers) */
 void gb_log(const char *m) { (void)m; }
@@ -22,8 +32,82 @@ static int16_t snd[16384];
 static LinkIn in;
 static uint16_t top[400 * 240];
 static long nf;
-static uint16_t th[THUMB_W * THUMB_H];
-static LinkMenu menu = { { 1, 0, 1 }, { th, NULL, NULL }, { "", "", "SCUTTLE TOWN" }, "SAVED TO SLOT 1", 60, 1, 0, 0, 0, 0, 0 };
+static LinkMenu menu;
+static int menuOn;
+static void textOut(const char *s, int x, int y, int c, int size) { printf("T %d %d %d %d |%s|\n", x, y, c, size, s); }
+/* TEXT=1: each drawing prints a "DRAW" line, then its strings (an unchanged page draws nothing, so its block is empty:
+   what's on screen is the last block with strings) */
+static int textOn;
+/* STANDIN=1 (0.26): menu pictures safe to share: the slots' pictures a gradient, and every string a bar of its colour
+   (each character a 6 x 7 block) instead of the ROM's font. linkscr.c's COL, as RGB565: */
+static int standin, nbar;
+static struct { int x, y, c, size; char s[48]; } bar[256];
+static const uint16_t BARCOL[] = { 0x0823, 0x1865, 0x594F, 0xFF0E, 0xFF9C, 0x8BD3, 0xCDDB, 0xFE09, 0x7F13, 0xE2C9, 0xFACF, 0x5989,
+                                   0x7F1F, 0xB39D, 0x6EDE, 0x38CB, 0x0000, 0x28C7, 0x1043, 0x9BD7, 0x3949, 0x7146 };
+static void barHook(const char *s, int x, int y, int c, int size) {
+    if (textOn) textOut(s, x, y, c, size);
+    if (nbar < 256) { bar[nbar].x = x; bar[nbar].y = y; bar[nbar].c = c; bar[nbar].size = size; snprintf(bar[nbar].s, sizeof bar[nbar].s, "%s", s); nbar++; }
+}
+static void standinBars(uint16_t *fb) {                        /* over the glyphs: a block per character, spaces left clear */
+    for (int b = 0; b < nbar; b++) {
+        const int z = bar[b].size; const uint16_t ink = BARCOL[bar[b].c % 22];
+        for (int i = 0; bar[b].s[i]; i++) {
+            const int x0 = bar[b].x + i * 8 * z, y0 = bar[b].y;
+            uint16_t bg = ink; int seen = 0;                   /* the cell's background: a pixel that isn't the ink */
+            for (int y = y0; y < y0 + 8 * z && !seen; y++) for (int x = x0; x < x0 + 8 * z && !seen; x++)
+                if (x >= 0 && x < LINK_W && y >= 0 && y < LINK_H && fb[y * LINK_W + x] != ink) { bg = fb[y * LINK_W + x]; seen = 1; }
+            for (int y = y0; y < y0 + 8 * z; y++) for (int x = x0; x < x0 + 8 * z; x++) {
+                if (x < 0 || x >= LINK_W || y < 0 || y >= LINK_H) continue;
+                const int on = bar[b].s[i] != ' ' && x - x0 < 6 * z && y - y0 >= z;   /* 6 x 7 of the 8 x 8 cell */
+                fb[y * LINK_W + x] = on ? ink : bg;
+            }
+        }
+    }
+}
+static void draw(uint16_t *fb, LinkIn *in) {
+    if (menuOn) {                                              /* the menu instead of the page while it's open */
+        if (textOn) printf("DRAW MENU\n");
+        if (textOn || standin) link_text_hook = standin ? barHook : textOut;
+        nbar = 0;
+        link_menu_draw(fb, &menu);
+        if (standin) standinBars(fb);
+    } else {
+        if (textOn) { printf("DRAW\n"); link_text_hook = textOut; }
+        link_draw(fb, in);
+    }
+    link_text_hook = NULL;
+}
+static int64_t mtimeOf(const char *p) { struct stat s; return stat(p, &s) ? 0 : (int64_t)s.st_mtime; }
+/* as main.c: the gear opens the menu (the picture saves get, then the slots), and what a press returns is done */
+static void menuOpen(void) {
+    int w, h, fr; const uint16_t *p = gb_frame(&w, &h, &fr);
+    static uint16_t grad[288 * 144];                           /* STANDIN: a gradient in the game picture's shape instead */
+    if (standin && w <= 288 && h <= 144) {
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) grad[y * w + x] = (uint16_t)((x * 31 / w) << 11 | (y * 63 / h) << 5 | 20);
+        p = grad;
+    }
+    menu.shapeW = slots_grab(p, w, h);
+    if (getenv("FRAME")) {                                     /* FRAME=out.ppm: the frame the picture was made from, whole */
+        FILE *ff = fopen(getenv("FRAME"), "wb");
+        if (ff) { fprintf(ff, "P6 %d %d 255\n", w, h); for (int i = 0; i < w * h; i++) { uint16_t c = p[i]; fputc(c >> 11, ff); fputc((c >> 5) & 63, ff); fputc(c & 31, ff); } fclose(ff); }
+    }
+    slots_read(&menu); menuOn = 1;
+    printf("menu open: picture %d wide, slots %d%d%d%d\n", menu.shapeW, menu.have[0], menu.have[1], menu.have[2], menu.have[3]);
+}
+static void menuAct(int act) {
+    if (act == MENU_OLD3DS) link_old3ds(!link_old3ds(-1));
+    if (act == MENU_FRAMESKIP) link_frameskip(!link_frameskip(-1));
+    if (act == MENU_WIDE) link_wide(!link_wide(-1));
+    if (act == MENU_CPAD) link_cpad(!link_cpad(-1));
+    if (act >= MENU_LOAD) {
+        int ok = slots_load(act - MENU_LOAD); link_menu_done(act, ok);
+        printf("load slot %d: %s\n", act - MENU_LOAD + 1, ok ? "ok" : "failed");
+        if (ok) menuOn = 0;
+    } else if (act >= MENU_SAVE) {
+        int ok = slots_save(act - MENU_SAVE, link_place(&in), menu.now); link_menu_done(act, ok); slots_read(&menu);
+        printf("save slot %d: %s\n", act - MENU_SAVE + 1, ok ? "ok" : "failed");
+    } else if (act == MENU_RESUME || act == MENU_QUIT) menuOn = 0;
+}
 static void frames(int n, unsigned pad) {
     for (int i = 0; i < n; i++) { gb_set_pad(pad | link_dance_pad()); gb_run(); gb_audio(snd, 16384); link_work(&in); if (++nf % 10 == 0) link_border(top, &in); }   /* as main.c */
     gb_set_pad(0);
@@ -49,7 +133,7 @@ int main(int argc, char **argv) {
     }
     if (getenv("PREFS")) {                                     /* PREFS=file: a settings file to load (and save back) */
         static uint8_t pb[256]; FILE *pf = fopen(getenv("PREFS"), "rb");
-        if (pf) { size_t pn = fread(pb, 1, sizeof pb, pf); fclose(pf); link_prefs_load(pb, pn); printf("prefs %zu bytes: old3ds %d borders %d\n", pn, link_old3ds(-1), link_borders(-1)); }
+        if (pf) { size_t pn = fread(pb, 1, sizeof pb, pf); fclose(pf); link_prefs_load(pb, pn); printf("prefs %zu bytes: old3ds %d borders %d cpad %d\n", pn, link_old3ds(-1), link_borders(-1), link_cpad(-1)); }
     }
     if (getenv("MONS")) {                                      /* MONS=file: the monsters met to start from */
         static uint8_t mb[LINK_MONSTERS_MAX]; FILE *mf = fopen(getenv("MONS"), "rb");
@@ -57,10 +141,17 @@ int main(int argc, char **argv) {
     }
     LinkIn i0 = { peek, wram, vram, gb_cgbpal, rom, romLen, 0, 60 };
     in = i0;
+    slots_init(getenv("SLOTS") ? getenv("SLOTS") : "/tmp/linkhost/shantae");
+    slots_mtime = mtimeOf;
+    menu.now = getenv("NOW") ? strtoll(getenv("NOW"), NULL, 10) : (int64_t)time(NULL);
+    menu.ms = 1000; menu.fps = 60;
+    standin = getenv("STANDIN") != NULL;
+    if (getenv("VIEW")) gb_view(atoi(getenv("VIEW")), 144);   /* VIEW=268: WIDE VIEW, as on a New 3DS */
     static uint16_t fb[LINK_W * LINK_H];
     frames(argc > 4 ? atoi(argv[4]) : 10, 0);
     if (argc > 6) in.buttons = (unsigned)atoi(argv[6]) << 2;
-    link_draw(fb, &in);
+    textOn = getenv("TEXT") != NULL;
+    draw(fb, &in);
     if (argc > 5 && argv[5][0]) {
         for (char *p = argv[5]; *p; ) {
             if (p[0] == 't' && p[1] == ':') {
@@ -73,25 +164,56 @@ int main(int argc, char **argv) {
                 int v[4] = { 0 }; char *q = p + 2;
                 for (int j = 0; j < 4; j++) { v[j] = atoi(q); q = strchr(q, ','); if (!q) break; q++; }
                 link_pen(v[0], v[1]); link_pen(v[2], v[3]); link_pen(-1, -1);
-            } else if (p[0] == 'm' && p[1] == ':') {                 /* m:X,Y: a tap on the gear's menu (MENU= draws it) */
+            } else if (p[0] == 'g' && p[1] == ':') {                 /* g:1: the gear (0.26: opens the menu as main.c) */
+                int r = link_tap(310, 8, &in);
+                if (r == LINK_TAP_MENU) menuOpen();
+            } else if (p[0] == 'm' && p[1] == ':') {                 /* m:X,Y: a tap on the gear's menu */
                 int r = link_menu_tap(atoi(p + 2), atoi(strchr(p, ',') + 1), &menu);
-                if (r == MENU_OLD3DS) link_old3ds(!link_old3ds(-1));   /* as main.c */
-                if (r == MENU_FRAMESKIP) link_frameskip(!link_frameskip(-1));
-                if (r == MENU_WIDE) link_wide(!link_wide(-1));
-                printf("menu tap %d,%d -> %d (old3ds %d frameskip %d wide %d)\n", atoi(p + 2), atoi(strchr(p, ',') + 1), r, link_old3ds(-1), link_frameskip(-1), link_wide(-1));
+                printf("menu tap %d,%d -> %d focus %d (old3ds %d frameskip %d wide %d cpad %d)\n", atoi(p + 2), atoi(strchr(p, ',') + 1), r, link_menu_focus(), link_old3ds(-1), link_frameskip(-1), link_wide(-1), link_cpad(-1));
+                menuAct(r);
+            } else if (p[0] == 'K' && p[1] == ':') {                 /* K:N: a menu button (MKEY_*) */
+                int r = link_menu_key(atoi(p + 2), &menu);
+                printf("menu key %d -> %d focus %d\n", atoi(p + 2), r, link_menu_focus());
+                menuAct(r);
+            } else if (p[0] == 'b' && p[1] == ':') {                 /* b:1: B on the menu */
+                int r = link_menu_back(); printf("back -> %d\n", r);
+                if (!r) menuOn = 0;
+            } else if (p[0] == 'C' && p[1] == ':') {                 /* C:MS: the menu's clock on by MS milliseconds */
+                menu.ms += (uint32_t)atoi(p + 2); int r = link_menu_poll(&menu);
+                printf("clock +%d -> %d\n", atoi(p + 2), r);
+            } else if (p[0] == 'q' && p[1] == ':') {                 /* q:s / q:l: L+X / L+Y, as main.c */
+                if (p[2] == 's') { int ok = slots_quick_save(); link_note(ok ? "QUICK SAVED" : "SAVE FAILED"); printf("quick save: %d\n", ok); }
+                else { int r = slots_quick_load(); link_note(r > 0 ? "QUICK LOADED" : r < 0 ? "NO QUICK SAVE YET" : "LOAD FAILED"); printf("quick load: %d\n", r); }
             } else if (p[0] == 'k' && p[1] == ':') {                 /* k:N: 3DS button N (KEY3_*) pressed on the menu */
                 printf("listening %d, button %d ->", link_menu_listening(), atoi(p + 2)); link_menu_bind(atoi(p + 2));
                 for (int a = 0; a < ACT_N; a++) printf(" %d", link_key(a));
                 printf("\n");
+            } else if (p[0] == 'P' && p[1] == ':') {                 /* P:ADDR,VAL (hex): a poke between frames; D000-DFFF goes to WRAM
+                                                                        bank 3 (the object nodes) whatever SVBK is (0.20: a made-up object) */
+                unsigned a = (unsigned)strtoul(p + 2, NULL, 16), v = (unsigned)strtoul(strchr(p, ',') + 1, NULL, 16), sv = (unsigned)gb_peek(0xFF70);
+                if (a >= 0xD000 && a < 0xE000) gb_poke(0xFF70, (sv & 0xF8) | 3);
+                gb_poke(a, v);
+                if (a >= 0xD000 && a < 0xE000) gb_poke(0xFF70, sv);
+            } else if (p[0] == 'S' && p[1] == ':') {                 /* S:A,B: object nodes A and B swapped (0.23: a boss in another slot) */
+                int na = atoi(p + 2), nb = atoi(strchr(p, ',') + 1); unsigned sv = (unsigned)gb_peek(0xFF70);
+                gb_poke(0xFF70, (sv & 0xF8) | 3);
+                for (int k = 0; k < 0x7E; k++) {
+                    unsigned ad = 0xD000 + na * 0x7E + k, bd = 0xD000 + nb * 0x7E + k; int va = gb_peek(ad), vb = gb_peek(bd);
+                    gb_poke(ad, vb); gb_poke(bd, va);
+                }
+                gb_poke(0xFF70, sv);
+            } else if (p[0] == 'W' && p[1] == ':') {                 /* W:N: link_work N times with no game frame (sees a P: object
+                                                                        before the game runs it) */
+                for (int j = atoi(p + 2); j > 0; j--) { link_work(&in); if (++nf % 10 == 0) link_border(top, &in); }
             } else if (p[0] == 'd' && p[1] == ':') {                 /* d:DX,DY,N: drag by (DX, DY) per frame for N frames */
                 int dx = atoi(p + 2), dy = atoi(strchr(p, ',') + 1), k = atoi(strchr(strchr(p, ',') + 1, ',') + 1);
                 for (int j = 0; j < k; j++) { link_drag(dx, dy, &in); frames(1, 0); }
             }
-            link_draw(fb, &in);
+            draw(fb, &in);
             p = strchr(p, ';'); if (!p) break; p++;
         }
     }
-    link_draw(fb, &in);
+    draw(fb, &in);
     /* for the tests: the player's cel bank (node 0 +$2E: after a transformation dance, Monkey 60, Elephant 6F, Spider 77,
        Harpy 70), and the monsters met (MONS=file also loads and saves them) */
     { static uint8_t mb[LINK_MONSTERS_MAX]; size_t mn = link_monsters_save(mb, sizeof mb); int met = 0;
@@ -114,18 +236,9 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 400 * 240; i++) { uint16_t c = top[i]; fputc((c >> 11) << 3, f); fputc(((c >> 5) & 63) << 2, f); fputc((c & 31) << 3, f); }
         fclose(f);
     }
-    if (getenv("MENU")) {                                      /* MENU=out.ppm: the gear's menu, slot 1 = now, 3 = no picture */
-        int w, h, fr; const uint16_t *pic = gb_frame(&w, &h, &fr);
-        for (int y = 0; y < THUMB_H; y++) for (int x = 0; x < THUMB_W; x++) th[y * THUMB_W + x] = pic[y * 2 * w + x * 2];
-        LinkMenu m = menu;
-        snprintf(m.place[0], 24, "%s", link_place(&in));
-        if (getenv("MENUTAPS")) {                               /* (opens the menu: its first page) */
-            static const int T[7][2] = { {310, 8}, {130, 140}, {170, 140}, {270, 140}, {60, 200}, {250, 200}, {160, 200} };
-            int r[7]; r[0] = link_tap(T[0][0], T[0][1], &in);
-            for (int i = 1; i < 7; i++) r[i] = link_menu_tap(T[i][0], T[i][1], &m);
-            printf("gear tap -> %d, menu taps: save2 %d load2 %d load3 %d resume %d quit %d settings %d\n", r[0], r[1], r[2], r[3], r[4], r[5], r[6]);
-        }
-        link_menu_draw(fb, &m);
+    if (getenv("MENU")) {                                      /* MENU=out.ppm: the gear's menu as it is (0.26: opened if it isn't) */
+        if (!menuOn) { link_tap(310, 8, &in); menuOpen(); }
+        draw(fb, &in);
         f = fopen(getenv("MENU"), "wb");
         fprintf(f, "P6 %d %d 255\n", LINK_W, LINK_H);
         for (int i = 0; i < LINK_W * LINK_H; i++) { uint16_t c = fb[i]; fputc((c >> 11) << 3, f); fputc(((c >> 5) & 63) << 2, f); fputc((c & 31) << 3, f); }

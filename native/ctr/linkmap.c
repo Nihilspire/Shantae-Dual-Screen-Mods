@@ -78,7 +78,12 @@ static int hostOf(const Vars *v, int *hx, int *hy, int *hw, int *hh) {
     *hx = rooms[best].x; *hy = rooms[best].y; *hw = rooms[best].w; *hh = rooms[best].h;
     return 1;
 }
-/* whole-region rooms (8192 square) -> the part the level data fills, at most 9 x 9 screens around Shantae */
+/* whole-region rooms (8192 square) -> the part the level data fills, at most 7 x 7 screens around Shantae (0.25, as map.js
+ * clampRoom in Link 0.18: 9 x 9 was over startPic's 4M-pixel limit, so it was drawn at half detail and shown at about 1/7,
+ * and fine patterns such as Risky's Hideout's walls broke up into a checkered noise). 0.20 (Link 0.14): around the camera
+ * instead when her saved position isn't on screen. In Risky's Hideout $CB43/$CB45 stay at 56,25 while the camera pans near
+ * screen 15,14, so the window was the wrong part of the region (on the page it came out with a negative size). If it would
+ * still hold no filled screen: the first filled screens. */
 static void clampRoom(const Vars *v, int *x, int *y, int *w, int *h) {
     if (*w < 8000 && *h < 8000) return;
     int minX = 99, minY = 99, maxX = -1, maxY = -1;
@@ -90,13 +95,17 @@ static void clampRoom(const Vars *v, int *x, int *y, int *w, int *h) {
                 if (sx > maxX) maxX = sx;
                 if (sy > maxY) maxY = sy;
             }
-    if (maxX < 0) return;
+    if (maxX < 0) {                                             /* (camera limits read mid-load can be anything) */
+        if (*w > 8192) *w = 8192;
+        if (*h > 8192) *h = 8192;
+        return;
+    }
     int cx = v->px >> 8, cy = v->py >> 8;
-    if (minX < cx - 4) minX = cx - 4;
-    if (maxX > cx + 4) maxX = cx + 4;
-    if (minY < cy - 4) minY = cy - 4;
-    if (maxY > cy + 4) maxY = cy + 4;
-    *x = minX * 256; *y = minY * 256; *w = (maxX - minX + 1) * 256; *h = (maxY - minY + 1) * 256;
+    if (abs(v->px - v->camX - 80) > 256 || abs(v->py - v->camY - 72) > 256) { cx = (v->camX + 80) >> 8; cy = (v->camY + 72) >> 8; }
+    int x0 = minX > cx - 3 ? minX : cx - 3, x1 = maxX < cx + 3 ? maxX : cx + 3;
+    int y0 = minY > cy - 3 ? minY : cy - 3, y1 = maxY < cy + 3 ? maxY : cy + 3;
+    if (x0 > x1 || y0 > y1) { x0 = minX; x1 = maxX < minX + 6 ? maxX : minX + 6; y0 = minY; y1 = maxY < minY + 6 ? maxY : minY + 6; }
+    *x = x0 * 256; *y = y0 * 256; *w = (x1 - x0 + 1) * 256; *h = (y1 - y0 + 1) * 256;
 }
 
 /* ------------------------------------------------------------------ collectibles placed in the room */
@@ -111,6 +120,7 @@ static const struct { uint8_t tb; uint16_t x, y; } LAB_EXIT[] = { {0x4A, 556, 11
 /* ------------------------------------------------------------------ pictures */
 typedef struct {
     int used, tb, th, df, rx, ry, rw, rh, sh, s, W, H, row, done, ok, bad, doneAt, lcdc, hasLut;
+    int open;                                                   /* 0.25: a window of a whole region (a labyrinth, Risky's Hideout) */
     uint8_t *idx;
     uint16_t lut[32];
     int ntl; uint16_t tl[768]; uint32_t th_[768];
@@ -350,13 +360,14 @@ void map_work(const LinkIn *in) {
     haveV = 1;
     int x = V.x, y = V.y, w = V.w, h = V.h, hx, hy, hw, hh;
     if (!V.street && hostOf(&V, &hx, &hy, &hw, &hh)) { x = hx; y = hy; w = hw; h = hh; }
+    const int open = w >= 8000 || h >= 8000;                     /* a window of a whole region (map.js ctx.open) */
     clampRoom(&V, &x, &y, &w, &h);
     Pic *p = NULL;
     for (int i = 0; i < NPIC; i++)
         if (pics[i].used && pics[i].tb == V.tb && pics[i].th == V.th && pics[i].df == V.df &&
             pics[i].rx == x && pics[i].ry == y && pics[i].rw == w && pics[i].rh == h) p = &pics[i];
     if (p) {
-        cur = p; p->stamp = frameNo;
+        cur = p; p->stamp = frameNo; p->open = open;
         if (!p->done) return;
         if (usable()) { memcpy(p->lut, lutNow, sizeof lutNow); p->hasLut = 1; }
         /* kept only when its tiles are the same a moment later; redrawn when most stop matching VRAM */
@@ -374,7 +385,7 @@ void map_work(const LinkIn *in) {
     Pic *slot = &pics[0];
     for (int i = 0; i < NPIC; i++) { if (!pics[i].used) { slot = &pics[i]; break; } if (pics[i].stamp < slot->stamp) slot = &pics[i]; }
     startPic(slot, &V, x, y, w, h);
-    if (slot->used) { cur = slot; slot->stamp = frameNo; }
+    if (slot->used) { cur = slot; slot->stamp = frameNo; slot->open = open; }
 }
 
 /* what's in the room on the map, per kind (0 heart holders, 1 fireflies, 2 squids, 3 talismans): how many there are
@@ -408,7 +419,9 @@ static void box(int x, int y, int w, int h, uint16_t c) { fill(x, y, w, 1, c); f
 static const char *HEARTPX[] = { ".##.##.", "#######", "#######", ".#####.", "..###..", "...#..." };
 
 /* zoom (map.js 0.13): x1 fills the pane and follows the camera, x2 twice as close, ALL the whole room at fit scale and
- * staying where it's dragged; any view drags, and x1/x2 drift back to the camera ~4 s after the finger lets go */
+ * staying where it's dragged; any view drags, and x1/x2 drift back to the camera ~4 s after the finger lets go. In an open
+ * area (0.25) x1 shows about 2 screens around her (min(w/400, h/288)), x2 twice that, and ALL x1's scale, staying where
+ * it's dragged (map.js; at fit scale the 7 x 7 window's walls broke up into a checkered noise again) */
 static double viewX = -1, viewY = -1, panX, panY, allX = -1, allY, lastZ = 1;
 static long panAt; static int zoomLvl = 1; static const void *allPic;
 void map_zoom(void) { zoomLvl = zoomLvl == 1 ? 2 : zoomLvl == 2 ? 0 : 1; viewX = -1; panX = panY = 0; allX = -1; }
@@ -432,8 +445,13 @@ int map_draw(uint16_t *fb, int bx0, int by0, int bw, int bh, const LinkIn *in,
     double zW = (double)bw / p->rw, zH = (double)bh / p->rh, zFit = zW < zH ? zW : zH, zBig = zW > zH ? zW : zH;
     double zMax = (double)bw / 160 < (double)bh / 128 ? (double)bw / 160 : (double)bh / 128;
     double zFill = zBig < zMax ? zBig : zMax; if (zFill < zFit) zFill = zFit;
+    if (p->open) {                                               /* 0.25 (map.js Link 0.18): about 2 screens around her, not the */
+        double zo = (double)bw / 400 < (double)bh / 288 ? (double)bw / 400 : (double)bh / 288;   /* whole window at 1/7 */
+        zFill = zo > zFit ? zo : zFit;
+    }
     double z = zFill;
-    if (zoomLvl == 0) z = zFit;                                  /* ALL: the whole room */
+    if (zoomLvl == 0) z = p->open ? zFill : zFit;                /* ALL: the whole room (an open area's window at x1's scale,
+                                                                    as map.js: at fit scale its walls broke up again) */
     else if (zoomLvl == 2) { double z2 = zFill * 2, zc = (double)bw / 100 > zFill ? (double)bw / 100 : zFill; z = z2 < zc ? z2 : zc; }
     lastZ = z;
     double vw = p->rw < bw / z ? p->rw : bw / z, vh = p->rh < bh / z ? p->rh : bh / z;

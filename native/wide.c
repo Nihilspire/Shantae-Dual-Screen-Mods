@@ -29,7 +29,7 @@ extern int gbx_hook_on;
 
 static const uint8_t *rom; static size_t romn;
 static const uint8_t *wram, *vram;
-static int view_w = 160;
+static int view_w = 160, last_wide;         /* the width asked for (160: off); was the last picture given wide? */
 
 static inline unsigned rom8(unsigned bank, unsigned addr) {
   if (addr >= 0x8000) return 0xFF;
@@ -192,7 +192,7 @@ static void hook_set(int on) {
 }
 /** A state was loaded or the game restarted: nothing noted so far holds. */
 void gb_wide_reset(void) {
-  committed = 0; line0_taken = 0;
+  committed = 0; line0_taken = 0; last_wide = 0;
   built_dx = built_dy = 0;
   if (gb_rom(&romn) && gbx_wram()) { built_dx = (int16_t)word(gbx_wram() + 0x9D2); built_dy = (int16_t)word(gbx_wram() + 0x9D4); }
   pending[0].count = pending[1].count = visible.count = 0;
@@ -521,9 +521,19 @@ void gb_view(int width, int height) {
   room_snap = 1;
 }
 
+/* A frame that can't be wide. An area change has some in its black (the new room's tile map and pointers aren't in step for a few frames), and
+ * showing them 160 wide put the app's side borders on the screen for a tenth of a second. While the real picture is one colour, a wide
+ * picture stays wide, in that colour: the width only changes on a frame with something in it. */
+static int cannot_be_wide(const uint16_t *native, uint16_t *out) {
+  for (int i = 1; last_wide && i < 160 * 144; i++) if (native[i] != native[0]) last_wide = 0;
+  if (!last_wide) return 0;
+  for (int i = 0; i < view_w * 144; i++) out[i] = native[0];
+  return view_w;
+}
+
 /** Called with each new picture. Draws the frame into out and returns its width, or 0 for the real picture alone. */
 int gb_wide_frame(const uint16_t *native, uint16_t *out) {
-  if (view_w <= 160) return 0;
+  if (view_w <= 160) return last_wide = 0;
   rom = gb_rom(&romn);
   if (!rom) return 0;
   wram = gbx_wram(); vram = gbx_vram();
@@ -535,7 +545,7 @@ int gb_wide_frame(const uint16_t *native, uint16_t *out) {
   line0_taken = 0;
 
   lcdc = gb_peek(0xFF40);
-  if (!(lcdc & 0x80)) return 0;
+  if (!(lcdc & 0x80)) return cannot_be_wide(native, out);
   window_y = gb_peek(0xFF4A); window_x = gb_peek(0xFF4B) - 7;
   /* Until the first commit after a reset, C9FB/C9FD are the best guess */
   int dx = committed ? committed_dx : built_dx, dy = committed ? committed_dy : built_dy;
@@ -554,7 +564,7 @@ int gb_wide_frame(const uint16_t *native, uint16_t *out) {
     ready = world_tile(scroll_x, scroll_y, &t, &a) && map_agrees(bar0) && !room_fits_screen(&r0);
   }
   int strip = window_strip();
-  if (!ready || (window_covers() && !strip)) { room_snap = 1; return 0; }
+  if (!ready || (window_covers() && !strip)) { room_snap = 1; return cannot_be_wide(native, out); }
 
   const int town = town_room();
   const int hud = town ? 0 : window_covers() ? status_lines : bar0;
@@ -698,5 +708,6 @@ int gb_wide_frame(const uint16_t *native, uint16_t *out) {
     }
   }
   for (int y = 0; y < strip; y++) memcpy(out + (world_height + y) * width + bar_left, bar + y * 160, 320);
+  last_wide = 1;
   return width;
 }

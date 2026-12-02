@@ -1,4 +1,267 @@
-# Shantae Dual 3DS (0.16-alpha)
+# Shantae Dual 3DS (0.27-alpha)
+
+0.27-alpha (Nov 30 2026): **EMPTY on an empty slot's date line too** (the user: "Yes, build 0.27"). 12-save-states.md's card
+shows "the date and time ..., or EMPTY" as well as "a dim frame with EMPTY", and Android's Dual 0.60 shows both; 0.26 had
+EMPTY in the frame only. linkscr.c `slotCard` draws it in grey where the date goes; nothing else changed.
+- **Tested:** `test/states3ds.py` 39 of 39 (a new check: all four empty cards show EMPTY in the frame and on the date
+  line; 0.25's upgrade now counts two for its empty slot 4). `boss3ds.py` and `caravan3ds.py` pass. The menu's strings with
+  slots 1 and 2 saved, against 0.26's linkhost: the same but for the two new EMPTY lines. In Azahar (New 3DS mode), a
+  scripted test build: slot 1 saved by a tap, slot 4 by the D-pad (right, right, down) and A, 0.25's slot 3 loaded, L+X
+  wrote shantae.stq; the page shows the empty slot 2 with EMPTY in its (wide) frame and on its date line. The release
+  boots and writes its settings file. Only linkscr.o differs from 0.26's object files (`.3dsx` +12 bytes, `.cia` the
+  same size).
+
+0.26-alpha (Nov 30 2026): **the save state menu of the Dual Playbook** (`DUAL PLAYBOOK\12-save-states.md`, agreed with the
+user Nov 30; the save state audit asked every Dual to follow it). 0.1-0.25 had three slots side by side on the gear's first
+page, saving and loading at a tap, no date, and L+X / L+Y wrote slot 1.
+- **Menu (linkscr.c):** the gear opens PAUSED: RESUME, SAVE STATES, SETTINGS, QUIT. SAVE STATES is four cards, 2 x 2:
+  - each card: the game's picture when it was saved, or a dim frame with EMPTY; SLOT n on the frame; when it was saved, on
+    the console's clock (TODAY 14:05, YESTERDAY 9:12, NOV 3 14:05, another year NOV 3 2025); the place (shortened to 18
+    characters); SAVE and LOAD.
+  - SAVE on an empty slot saves at once. SAVE on a used slot and LOAD arm: the button turns red and reads SURE?, and the
+    line under the cards says what a second press will do ("TAP AGAIN TO SAVE OVER SLOT 2." or "TAP AGAIN TO LOAD SLOT 2."
+    / "PLAY SINCE THEN IS LOST."). LOAD on an empty slot is dim. One armed button at a time; another button, BACK, B or 3 s
+    without a press disarm it. No other questions or pop-ups.
+  - after a save the page stays (the new picture, SAVED TO SLOT n); after a load the game goes on and the Link screen's
+    title bar reads LOADED SLOT n for about 2 s; SAVE FAILED / LOAD FAILED.
+  - the D-pad (and the Circle Pad, with CIRCLE PAD on) moves between the eight buttons, A presses, B is BACK; on PAUSED it
+    moves up and down the rows. A white edge shows where it is. Buttons still held as the menu closes don't reach the game.
+- **Pictures (slots.c, new):** taken as the menu opens, from the game's last frame (the menu is on the bottom screen and the
+  game waits, so it never shows the menu): the whole frame in its own shape, 160 x 144 or WIDE VIEW's 268 x 144, at a third
+  (each pixel the average of 3 x 3) = 53 x 48 or 89 x 48. Was every other pixel of the real 160 x 144 only (WIDE VIEW's
+  sides cut off). A slot with a state but no picture shows Shantae from the SHANTAE page, dimmed (the Playbook's dimmed logo).
+- **Files:** `shantae.st1`-`st4` (st1-st3 are 0.25's, unchanged), each with `shantae.th1`-`th4`: now "SDT2" with the time
+  saved (int64), the picture's width and height, the place and the picture (slots.c says how); 0.11-0.25's "SDT1" pictures
+  still show (80 x 72 shown at 53 x 48), dated by the state file's time on the SD card (`archive_getmtime`; Azahar has no
+  file times, so none shows there). A state is written as `.tmp` and renamed over the old one, so a failed write leaves the
+  slot as it was; the old picture file is removed before the new one is written.
+- **L+X / L+Y:** their own hidden state, `shantae.stq`, never a slot, and they never ask; the Link screen's title bar says
+  QUICK SAVED, QUICK LOADED or NO QUICK SAVE YET. A player's old L+X save stays in SLOT 1.
+- **Test builds:** a TEST_SCRIPT entry's ninth field is 3DS buttons (held for its frames, pressed on its first), for the
+  menu's D-pad and A and L+X / L+Y.
+- **Tested:** `test/states3ds.py` (new, linkhost runs the menu over slots.c's files as main.c does): 38 of 38 checks. Every
+  arming case (an empty slot's SAVE, arm and second press for SAVE and LOAD, a dim LOAD, one at a time, B, BACK, still
+  armed at 2.999 s and not at 3 s, a press after 3 s arming again), the D-pad through all eight buttons and A, the pictures
+  pixel for pixel against the frame as the menu opened (53 x 48, and 89 x 48 with WIDE VIEW), Shantae when there's no
+  picture, the dates, the places, 0.25's three SDT1 slots and an EMPTY slot 4, every string inside the screen, and L+X /
+  L+Y leaving slots 1-4 byte-identical. `boss3ds.py` and `caravan3ds.py` still pass. The Link screen's pages (SHANTAE, MAP
+  x1 / x2 / ALL, PROGRESS) from 40 driver states and the hideout against 0.25's linkhost: 205 of 205 byte-identical.
+  In Azahar (New 3DS mode), a test build from d4.st with the 3DS buttons scripted: L+X wrote `shantae.stq`; the gear,
+  SAVE STATES; slot 1 saved by a tap and slot 2 by the D-pad and A (pictures 89 x 48, WIDE VIEW's shape, dated by the 3DS
+  clock); slot 3 (0.25's files, an SDT1 picture) loaded by two taps and left as it was; the page again shows the pictures,
+  TODAY 10:47 and the places, and slot 3 with no date: Azahar has no file times, and its zero first showed as JAN 1 2000
+  (now taken as not known). The release boots and writes its settings file. Only main.o and linkscr.o differ from 0.25's
+  object files, and slots.o is new (`.3dsx` +38,068 bytes, `.cia` +28,160).
+- **Not tested:** on the device: the Circle Pad on the menu, the real SD card's file times for 0.25's slots, how the
+  pictures look on the screen.
+- **Where Android's (Dual 0.60, the same day) differs:** the words match (SURE?, the lines under the cards, SAVED TO SLOT n
+  / LOADED SLOT n / SAVE FAILED / LOAD FAILED, TODAY / YESTERDAY / NOV 3 with H:MM, BACK and B disarming, 3 s), but:
+  - Android has no place line; the 3DS has one (the guide makes it optional).
+  - On an empty slot, Android shows EMPTY in the frame and on the date line, as the guide's card list reads; the 3DS
+    showed it in the frame only (0.27 shows both).
+  - For another year, Android shows NOV 3 14:05; the 3DS shows NOV 3 2025.
+  - Android's quick keys (quick.st) are silent; the 3DS's show QUICK SAVED / QUICK LOADED.
+  - With no picture, Android shows the word Shantae, dimmed; the 3DS shows her figure.
+  - Android shows LOADED SLOT n on the game screen for 1.5 s; the 3DS shows it in the Link screen's title bar for about 2 s.
+  Matching either way is for the user to decide. The EMPTY date line was the one difference from the guide's own words
+  (the user had it matched in 0.27).
+
+0.25-alpha (Nov 26 2026): **the map in open areas, two boss names and the boss counts** (Shantae Link 0.18 and 0.19's page;
+the user: "Forget VC link completely. Add to 3ds"):
+- **Map (linkmap.c):** in the labyrinths and Risky's Hideout (rooms whose camera range is a whole region) the window is now
+  7 x 7 screens around Shantae (was 9 x 9, `clampRoom` plus or minus 3, the "still none" fallback +6), small enough for
+  startPic to draw at full detail (1792 x 1792 is under its 4M-pixel limit; 9 x 9 was drawn at half detail). x1 there shows
+  about 2 screens around her (`min(w/400, h/288)`: 0.67 on the 3DS pane, was 0.14, about 1/7), x2 twice that, and ALL x1's
+  scale, staying where it's dragged, as map.js (at fit scale the window's walls broke up into a checkered noise again).
+  Every other room draws as before. The user's report on Android (Dual 0.53, Risky's Hideout): "the map is messed up",
+  the stone walls a grey checkered blur; the 3DS had the same (read-only check, Nov 26).
+- **Names (the user's):** PILLAR MASK is DRAGON RIDER; the Tinkertank's LAMPS LEFT is STONES LEFT.
+- **Counts:** a boss beaten below zero takes one more hit after 0, so those are shown one more: the eye 9, the Golem 40, the
+  Horned Knight 30, the Dragon Rider 12, the Tinkertank's core 40, and the last hit shows 1 (link.js readBoss / readTank,
+  Link 0.19). The Tinker Ship and Risky Boots, beaten at 0, are unchanged.
+- **Tested:** `test/boss3ds.py` with bosstest.py's new strings: all 37 checks pass (the new names, 40 / 40, 9 / 9, 30 / 30,
+  12 / 12, 1 / 9, 1 / 40 and so on). `test/caravan3ds.py` still passes. The MAP tab (x1, x2, ALL) from driver states against
+  0.24's map code (a scratch copy with the three changes taken out): every normal room byte-identical (177 views from 59
+  states: lk*, ow_*, door_*, d4, night_walk, after_end); only the four open-area states' 12 views differ. Before
+  and after pictures of the user's hideout state and the three labyrinths (`/home/claude/work/ctr/mapcheck`, game art): the
+  hideout's walls are bricks again. In Azahar (New 3DS mode): the release boots and its worker writes the settings file
+  (68 bytes); a test build from the user's hideout state with the MAP tab open draws the bricks at x1 on the ARM build, as
+  linkhost does. Only linkscr.o and linkmap.o differ from 0.24's object files (`.3dsx` +228 bytes, `.cia` the same size).
+- **VC Link is dropped** (the user, Nov 26): no plugin build or comparison for this or later versions; its files stay.
+- **Not tested:** on the device.
+
+0.24-alpha (Nov 24 2026): **the WIDE VIEW border flash** (Dual 0.52's `native/wide.c`, the user's "Yes, build it"): between
+areas the core gives a few black frames that can't be wide yet, and the picture went to 160 wide and back, so with BORDERS
+on (the default) the area's borders showed at the sides for a moment. Measured in Azahar (New 3DS mode) with test builds of
+the same main.c and Dual 0.51's wide.c (what 0.23 shipped with) against 0.52's, walking from Spiderwood Forest to Scarecrow
+Field, 600 frames logged:
+- **0.51's wide.c (0.23):** the picture is 268 wide, then 160 for 4 frames of one colour (a 67 ms flash), with the borders
+  drawn (top-screen time 3.75 and 3.03 ms on the first two, 0.86 ms on the wide frames), then 268 again. **So the 3DS did
+  show it.**
+- **0.52's wide.c:** 268 wide on all 600 frames.
+- **The border picture, kept ready (main.c):** the picture now goes to 160 only on the first frame that isn't one colour
+  (a one-screen room, a menu, a talk), and that frame drew the borders: the 400x240 picture rotated into each of the top
+  screen's buffers (96,000 pixels, 2.5 ms a copy in Azahar) and, when the area changed, redrawn (0.9 ms). Top-screen time
+  on that first visible frame in Azahar: 3.9 ms at Scarecrow Field's gate and a Waterfall Lake gate, 3.6 at the inventory
+  (0.5 before 0.52). It missed extra refreshes there: 2 at the lake gate, 1 at the inventory, none at the first gate. Now
+  the picture is kept in the top screen's own rotated layout (`borderFb`, rotated in 16 x 16 blocks by `rotateBorder()`),
+  and showing it is a memcpy per buffer. It's remade (link_border is 0 when nothing changed) on the first one-colour frame
+  between areas and every 10th after it, where a missed refresh isn't seen; where the borders show, it waits (at most 30
+  frames) for a frame with time left. First visible frame after: 1.1 ms; the extra misses at the lake gate and the menu
+  are gone (0.52-level and 0.23-level runs of the same length: 155 vs 145 and 101 vs 97 misses; with the fix 149 and 98).
+- **Only main.c and wide.c changed since 0.23**: every other object file is byte-identical to 0.23's (`.3dsx` +1,256 bytes,
+  `.cia` +512). Only test builds print the new timing columns (`timing.csv`: `w`, the picture's width, and `one`, one colour).
+- **Checked in Azahar:** the forest walk stays 268 wide; a gate room's borders (place name, "IN THIS ROOM", the theme's
+  tiles) and Scarecrow Field with WIDE VIEW off and borders on draw the right way round; the release boots (settings file
+  written) and boots with borders off.
+- **Not tested:** on the device (Azahar's timing isn't the 3DS's: it counts instructions, not memory time, so the first
+  visible frame could still differ there); labyrinth doors walked into and cave ladders (not reached by the core's
+  flashtest.py either). `native/ctr` main.c's timing log has `w` and `one` columns in test builds.
+
+0.23-alpha (Nov 23 2026): **the boss panel** (Shantae Link 0.17's page, brought over at the user's "Yes, 3DS too"). In a
+boss fight the MAP page shows the boss's health instead of the map and its cards: its name, a bar (red at a quarter or
+less) and the numbers, one box per entry (the Tinkertank also counts its cogs and lamps left). The other pages keep the
+small bar. linkscr.c `readBoss()` and `drawBossPanel()` follow link.js's `scanBosses`, `readBoss`, `readTank` and
+`drawBossPanel`.
+- **Found by its script, not by slot or map id:** all 32 object nodes (WRAM bank 3, $D000 + i*$7E) are looked at for the
+  one whose script bank (+4) and PC (+2/+3) lie in the boss's window and whose state isn't $FF (`BOSS[]`; the numbers and
+  how they were found are in SHANTAE-RAM.md "Object nodes and bosses"). The old bars of 0.10 needed the map id $CBFD to be
+  $03, which only a warp or a reload sets, so the ship's bar never showed in a game played from the start, and their
+  "RISKY BOOTS" ($D15F = 64) was a screen-fade value, not health. Both are gone. Bosses: Tinker Ship, Giant Eye, Golem,
+  Horned Knight, Pillar Mask, Tinkertank (cogs, lamps and core) and Risky Boots in her hideout.
+- **Beaten:** the 8-bit health and the hits counter at 0; the 16-bit ones when they end below zero, so 0 of them is still
+  alive. Only in play (state 2).
+- **Taps on the panel** do nothing and dragging doesn't pan (there is no map to zoom); the tabs still work.
+- **Text tests:** `link_text_hook` now also gives each string's colour index and size, linkhost's `TEXT=1` prints a `DRAW`
+  line before each drawing (an unchanged page draws nothing, so what's on screen is the last block with strings), and the
+  new step `S:A,B` swaps object nodes A and B (`P:` pokes a byte).
+- **Tested:** new `test/boss3ds.py LINKHOST` makes a driver state of every fight as tests/bosstest.py's dumps are, and
+  checks the MAP page's strings against that test's expected ones for every case it has: each boss found, with map id 0,
+  moved to another slot, low, with one hit left, beaten (the map is back), the Tinkertank's parts and core, low health
+  red, the small bars on the other pages (and the panel gone there), a tap on the panel, every string inside the 320 x
+  240 screen: 37 of 37 checks. test/caravan3ds.py still passes (18 of 18), and no boss is found on any of 340 driver states
+  (the sweeps, the debug game, the caravan states) except the Tinkertank's own arena. In Azahar (New 3DS mode), a test
+  build loading the Golem and the Tinker Ship fights shows their panels on the MAP tab: the place name, the boss's name
+  at twice the size, a full bar and 39 / 39 and 10 / 10 under it (an Azahar "Update" pop-up hides the right edge of both
+  shots). The release boots there and its save worker wrote the settings file. VC Link test 0.10 has the same change
+  (vcplugin/README.md).
+- **Not tested:** on the device. No boss was hit for real: the health addresses were found with forced hits by the Link
+  session.
+
+0.22-alpha (Nov 23 2026): **the Zombie Caravan** (Shantae Link 0.15's page, brought over at the user's "Yes, 3DS too").
+The MAP tab's night card says where the caravan's gates are tonight, or lists the spots it can move to while that isn't
+known, and the WAYS card's NIGHT rows and the gates room's two edges follow it. linkscr.c `caravanOf()` reads it as
+world.js `W.caravan()` does (RAM: SHANTAE-RAM.md "Zombie Caravan"): the spot is $CAB9 (1-4, anything else counts as 4,
+the first spot), the moves have started once $CA9D is 6 (Rottytops' step), $C3FD is set while a move is due, and night is
+$C3EA bit 7. The spot is known unless the moves have started and a move is due or it's day (nightfall only sets $C3FD;
+the next walk through any of the caravan's edges picks the new spot).
+- **Night card:** ZOMBIE CARAVAN TONIGHT (AT NIGHT by day), then BETWEEN / AND the spot's two places, or IT MOVES: ONE
+  OF THESE and the three other spots' short names. The old "THE ZOMBIE CARAVAN ONLY / APPEARS AT NIGHT" is gone.
+- **WAYS card:** the places on each side of the known spot get NIGHT> or NIGHT< CARAVAN GATES; while it moves, the places
+  of every spot but the old one get NIGHT> / NIGHT< MAYBE CARAVAN. The gates room's `<` and `>` are its spot's two places
+  (`CARAVAN`), no longer always Ghost Forest and Archer Forest, and Ghost Forest's fixed NIGHT row is gone.
+- The 3DS card is always 320 px wide, so the rows are the page's full ones (the page shortens them on narrow cards).
+- **Tested:** linkhost has a new env `TEXT=1` that prints each string the Link screen draws and where (`link_text_hook`
+  in linkscr.c, unset in the app). `test/caravan3ds.py LINKHOST` reads the night and WAYS cards that way on Shantae Link
+  0.15's own test states (tests/caravantest.py makes them) and checks them against that test's expected rows: all 18
+  cases pass (14 placed cases; a walk off Ghost Forest's edge while a move is due, after which the game picked spot 3;
+  nightfall; before and after both), with none of the rows that mustn't be there. In Azahar (New 3DS mode), a test build
+  from the Rain Storm River state shows ZOMBIE CARAVAN TONIGHT / BETWEEN RAIN STORM RIVER / AND SNAIL WASTELAND on the
+  night card. The release boots there and its save worker wrote the settings file. VC Link test 0.9 is built from the
+  same change (vcplugin/README.md).
+- **Not tested:** on the device.
+
+0.21-alpha (Nov 19 2026): **PLAY TIME went negative and counted down** (the user's report, on the device). `hms()` turned
+frames into seconds as `frames * 10000 / 597275` in a `long`, which is 32 bits on the 3DS, so past 214,748 frames
+(about an hour of play) the product overflowed: negative, and climbing back toward zero as play went on. It's done in 64
+bits now. The count itself (`prefs.t`) was always right, so the real total shows again. The same function gives the
+ending card's play time. Desktop builds never showed it (64-bit `long`).
+- **Tested in Azahar** with a test build that loads a settings file holding 3 hours on STATS (`pt.cfg`): 0.20 showed
+  `0:-59:-20`, 0.21 shows `3:00:21`. The release boots there and its save worker wrote the settings file.
+- The VC plugin compiles the same linkscr.c, so plugin 0.7 has this bug too (fixed in VC Link test 0.8, Nov 19).
+- **Not tested:** on the device.
+
+0.20-alpha (Nov 18 2026): **two fixes from Shantae Link 0.14's playthrough** (its `Renders\Link playthrough 0.13\findings.md`),
+ported from the shared page:
+- **Risky's Hideout map** (linkmap.c `clampRoom`, as map.js): there $CB43/$CB45 stay at 56,25 while the camera pans near
+  screen 15,14, and the 9 x 9-screen window around her saved position was the wrong part of the region (the region's
+  corner, in the hideout's tiles, with no camera box). The window now goes around the camera when her saved position is
+  more than a screen from the camera's middle, falls back to the first filled screens if it would still hold none (on
+  the page it came out with a negative size), and a region with no level data is capped at 8192.
+- **Risky Boots in MONSTERS:** type 220 only (her fight in the hideout). Type 31 is her in the Dribble Fountain scenes,
+  which lit her up long before any fight. A saved list keeps its order.
+- Not ported, not needed here: talisman 2's hint (the 3DS has only the STORY hint) and Tinkerbat in GBC mode (the 3DS
+  always runs in GBA mode, so 100% was reachable).
+- **Tested** (linkhost against 0.19's): the MAP tab from 20 states (lk, sw, ow, the debug game, the night walk, the 6 warp
+  places) is byte-identical, and only the 4 hideout states change, now drawn around the camera with its box. A made-up
+  object put on screen between frames (linkhost's new `P:ADDR,VAL` poke and `W:N` work-without-a-frame steps, in Ghost
+  Forest): type 220 lights RISKY BOOTS, type 31 doesn't, nothing planted lights only the ghost. The release boots in Azahar
+  and its save worker wrote the settings file; the plugin compiles with this linkscr.c/linkmap.c. **Not tested:** on the
+  device.
+
+0.19-alpha (Nov 18 2026): **smoother, a little faster, and CIRCLE PAD.** Measured in Azahar (New 3DS mode, WIDE VIEW on)
+from five busy places made with the driver (`warp` 14 Ghost Forest, 04 Scuttle Town, 30 Water Town, 06 Spiderwood, 05
+the docks), walking right with the MAP tab open, 900 frames each, with the test build's per-frame log (below). In
+that order, 0.18 -> 0.19, ms:
+
+| | Ghost Forest | Scuttle Town | Water Town | Spiderwood | Docks |
+|---|---|---|---|---|---|
+| Game Boy frame | 17.7 -> 16.4 | 17.6 -> 16.4 | 17.5 -> 16.4 | 15.0 -> 14.4 | 16.5 -> 15.5 |
+| Whole loop, average | 19.7 -> 18.0 | 19.2 -> 17.9 | 19.1 -> 17.9 | 16.9 -> 16.1 | 18.2 -> 17.0 |
+| Slowest loop | 192 -> 31 | 75 -> 27 | 75 -> 28 | 126 -> 24 | 126 -> 24 |
+| Azahar fps | 39.0 -> 40.5 | 37.3 -> 37.4 | 37.3 -> 39.7 | 40.4 -> 51.9 | 36.0 -> 37.9 |
+
+Azahar is over 16.7 ms in these places either way (its clock counts instructions, not the device's); the device read
+0.15's GB part at about 0.55 of Azahar's, so these busy places should be around 9 ms there. An estimate, not measured.
+- **No pause every 10 seconds:** the battery save, the monsters met and the settings were written on the game's thread
+  every 10 s, and Azahar (which models the SD card's delay) held the game 60-190 ms there, 4 to 10 frames. `main.c` now
+  copies what changed and a worker thread (one priority lower, same core: it runs while the main one waits for the
+  screen) writes it. Only the worker writes these three files until it's stopped at quit; the quit writes are as before.
+  That's the slowest-loop row above.
+- **The Link screen waits for a light frame:** with NO SLOWDOWN a Game Boy frame costs about 14 or 23 ms in Azahar
+  (the game's own busy frames run more instructions), and the 6 Hz redraw (5.6 ms on MAP) fell on any of them. A redraw
+  now goes on a frame only if the time used so far, plus its running average, plus 1 ms fits the refresh; else it
+  waits, up to 4 frames. Drags, Select and fast-forward redraw at once as before.
+- **The top border:** not worked out while WIDE VIEW covers it (it was redrawn every second outdoors for its clock, 7.5
+  ms in Azahar), worked out once when the real picture is alone again, and its darkened tile is made once (256 pixels)
+  instead of per screen pixel (96,000). Same pixels: every colour checked in a scratch test.
+- **Sound (gambatte-dual.patch: blipper.c):** each change in the sound adds the resampler's 32-tap filter step to the
+  channel that changed, in a loop with a runtime count: 6 instructions a tap. `blipper_push_delta_32` does the core's 32
+  taps unrolled, and on 32-bit ARM a delta that fits in 16 bits (nearly all) uses SMLABB/SMLATB, two taps per 32-bit
+  filter load: 192 -> 113 instructions a step. The scan for unchanged samples takes four at a time. Same integers, same
+  sound: the 3DS's own output in Azahar was byte-identical in all five places (900 frames each, `audio.raw`), and so were
+  24 driver clips (6 places still, walking and with NO SLOWDOWN, the night walk, the credits, the title) and a unit test
+  (1.6M output samples, 12,844 deltas past 16 bits; the ARM path run on x86 with the two instructions written in C).
+  That's the Game Boy row above, about 1.1 ms. Android gets it at its next build (arm64: the unrolled C), same output.
+- **CIRCLE PAD (AS D-PAD):** a sixth row in SETTINGS > BUTTONS, on by default: the Circle Pad's directions
+  (`KEY_CPAD_*`) move like the D-pad. Kept as `nocpad` in the settings struct's padding, so the file stays 68 bytes and an
+  0.18 file reads as on. DEFAULTS turns it on again. The SETTINGS rows are 14 px high, 15 apart, to fit.
+- **Fix:** PROGRESS > STATS > RESET also cleared OLD 3DS SPEED and FRAME SKIP; it keeps them now (and CIRCLE PAD).
+- **Test builds** (`CTR_TEST`): `TEST_STATE "name"` loads a state next to the ROM at start; `TEST_LOG_AT`/`TEST_LOG_N`
+  write `timing.csv` (each loop's parts in ticks: gb, work, top, link, flush, and the period since the last loop) and
+  `audio.raw` (the sound of those frames) next to the ROM. Azahar's GDB stub can't sample PCs (it stops at its own safe
+  points: the samples bunch on an SVC and one PPU loop).
+- **Tested:** Azahar as above; linkhost (`m:X,Y` now toggles CIRCLE PAD): the page, each row's taps, an 0.18 file read
+  and written back; the plugin still compiles with this linkscr.c. **Not tested:** on the device; the Circle Pad itself
+  (Azahar's buttons can't be driven headless).
+
+0.18-alpha (Nov 17 2026): **faster, same picture and sound.** Azahar, New 3DS mode, the bridge, GB + TOP + LINK ms:
+WIDE VIEW on 15.5 + 1.9 + 0.6 = 18.0 -> 14.0 + 0.9 + 0.7 = 15.6 (now under 16.7 there); off 12.9 + 1.2 + 0.7 -> 11.4 + 0.6 + 0.7.
+The device read 11.0 with it on in 0.15; at Azahar's ratio this should be about 9.5. That's an estimate, not measured.
+- **Sound:** callgrind put the libretro core's band-limited resampler (blipper) at 22% of all instructions. Each frame it scanned
+  ~35,000 samples twice, once per channel. `blipper_push_frames` (gambatte-dual.patch: blipper.c/.h, libretro.cpp) walks
+  the stereo buffer once as 32-bit frames, skipping runs where neither channel changed. The deltas and clock counts are the
+  same: 26 recordings across 6 warp places, a night walk and the credits were byte-identical before and after.
+- **Top screen:** `drawTop` writes each three lines from two source lines with no table (the old loop read `rowOff` per pixel).
+  `flushScreens` flushes only the top framebuffer each frame, and the bottom one only after it was drawn, at 6 Hz;
+  `gfxFlushBuffers` flushed both. The old and new loops gave identical framebuffers at widths 160 and 268 on a random picture (scratch test).
+- The desktop driver is about 9% faster with WIDE VIEW on. Android gets the sound change at its next build, with the same output.
+- **Not tested:** on the device.
+
+0.17-alpha (Nov 9 2026): **Dribble Fountain's enemies in MONSTERS** (from Shantae Dual 0.46): EYE BUBBLE, MERMAN, WATER SPIRIT, SEA URCHIN
+(types 26-29), at the end of `MON` in linkscr.c, 50 entries. A saved list from 0.16 or earlier (46 entries, "SDM1") now loads into the
+longer one with the new four unmet; before, a size mismatch threw the file away. Tested: the page's copy of the list (tests/monstertest.py); the
+3DS build compiles. Not run in Azahar or on the device.
 
 0.16-alpha (Nov 9 2026): **Shantae Dual 0.45's WIDE VIEW fix** (native/wide.c, shared): the spawn window is capped at 256 pixels
 (`SPAWN_MAX` 48). The 3DS's 268-wide view asked for 62 per side, which could skip an object list column, so Water Town Gates had no
@@ -278,6 +541,7 @@ Status (Nov 1 2026):
 |---|---|
 | `main.c` | libctru frontend (see the table below) |
 | `linkscr.c/.h` | The Link screen in C: SHANTAE page, PROGRESS page, dance list on Select, tabs |
+| `slots.c/.h` | The save state files (0.26): slots 1-4 with their pictures and times, the quick state (no 3DS code) |
 | `linkhost.c` | Desktop test: loads the ROM + a driver state in the desktop core and writes the Link screen as a PPM |
 | `Makefile` | devkitARM build -> `out/ctr/Shantae Dual 3DS.3dsx` (icon from the Android launcher icon) |
 
@@ -287,9 +551,10 @@ Status (Nov 1 2026):
 | Top screen | The game at 1.5x (240x216), centred |
 | Bottom screen | Link screen, redrawn 6 times a second |
 | Sound | NDSP, silent if the DSP firmware dump is missing |
-| Battery save | Written every ~10 s and on exit |
+| Battery save | Written every ~10 s when it changed (by a worker thread since 0.19) and on exit |
 | Fast-forward | R held, 3x, no sound (R, A, B, Start, Select: changeable in the menu's SETTINGS) |
-| States | L+X save, L+Y load |
+| Moving | D-pad, and the Circle Pad unless SETTINGS > CIRCLE PAD is off (0.19) |
+| States | The gear's SAVE STATES page: slots 1-4 with pictures, SAVE and LOAD asking by a second press (0.26). L+X / L+Y: the quick state, `shantae.stq` (slot 1 before 0.26) |
 | Quit | Start+Select saves and quits |
 | NO SLOWDOWN | On for the New 3DS only (off while OLD 3DS SPEED is on) |
 
@@ -298,6 +563,7 @@ The Link screen, in detail:
 |---|---|
 | SHANTAE | Area name, time to dusk or dawn, hearts by quarters, gems, 12 items with counts (tap one to equip it), stones, talismans, Fighter's Gear, dances, squids to hand in |
 | PROGRESS | Completion % and counts, the same numbers as the Dual app |
+| MAP | The map with its cards (0.10). In a boss fight, the boss's health instead (0.23) |
 | Dance list | Pops up on Select in play for ~5 s, closes on a tap |
 
 ## Build and test
@@ -306,8 +572,12 @@ dkp-pacman -S 3ds-dev                                   # once (devkitPro pacman
 make -C native/ctr GAMBATTE=$HOME/src/gambatte          # -> out/ctr/Shantae Dual 3DS.3dsx
 ```
 Desktop check of the Link screen (in `/home/claude/work/ctr`; the pictures use the ROM's font, so keep them out of
-chat): build `linkhost.c` + `linkscr.c` + `../gbcore.c` with `out/host/libgambatte.a`, then run
-`linkhost ROM STATE OUT.ppm [frames] ["x,y;..." taps] [select]`.
+chat): build `linkhost.c` + `linkscr.c` + `linkmap.c` + `slots.c` + `../gbcore.c` + `../wide.c` + `../extract.c` with
+`out/host/libgambatte.a` (the flags of `native/Makefile`'s host target), then run
+`linkhost ROM STATE OUT.ppm [frames] ["x,y;..." taps] [select]`. With `TEXT=1` it also prints every string drawn in
+the last frame as `T x y |text|`, for tests that check words without pictures (`test/caravan3ds.py`, `test/boss3ds.py`,
+`test/states3ds.py`: the menu's steps are in linkhost.c's header). `STANDIN=1` draws the menu with gradient pictures and
+bars for words, nothing from the ROM: those pictures can be shared.
 
 ## Compared with the Android app (alpha)
 - **Same:** the emulation core, NO SLOWDOWN (New 3DS), battery save, fast-forward, a save state, equipping by touch,
