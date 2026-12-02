@@ -30,16 +30,22 @@ int link_draw(uint16_t *fb, const LinkIn *in);
 #define LINK_TAP_MENU (-2)
 int link_tap(int x, int y, const LinkIn *in);
 
-/* The menu behind the gear (the game is paused while it's open): three state slots with a picture and the place each was
- * saved, RESUME and QUIT. The frontend owns the files and fills this in. */
-#define MENU_SLOTS 3
-#define THUMB_W 80
-#define THUMB_H 72
+/* The menu behind the gear (the game is paused while it's open): PAUSED (RESUME, SAVE STATES, SETTINGS, QUIT), SETTINGS,
+ * and (0.26, the Dual Playbook's 12-save-states.md) SAVE STATES: four cards, each with a picture of the game when it was
+ * saved, SLOT n, when, the place, and SAVE and LOAD. SAVE on a used slot and LOAD ask by a second press (SURE?, 3 s); the
+ * D-pad and A work them too, B is BACK. The frontend owns the files (slots.c) and fills this in. */
+#define MENU_SLOTS 4
+#define THUMB_H 48                               /* a third of the Game Boy's 144 lines */
+#define THUMB_WMAX 96                            /* a third of WIDE VIEW's widest (288) */
 typedef struct {
     int have[MENU_SLOTS];                        /* the slot holds a state */
-    const uint16_t *thumb[MENU_SLOTS];           /* THUMB_W x THUMB_H RGB565, or NULL */
+    const uint16_t *thumb[MENU_SLOTS];           /* thumbW x THUMB_H RGB565, or NULL (Shantae, dimmed, instead) */
+    int thumbW[MENU_SLOTS];                      /* 53 at the Game Boy's 10:9, 89 with WIDE VIEW */
+    int64_t when[MENU_SLOTS];                    /* when it was saved (seconds, as time()), 0 = not known */
     char place[MENU_SLOTS][24];                  /* where it was saved */
-    const char *msg;                             /* a line under the slots, or NULL */
+    int64_t now;                                 /* time() now: TODAY, YESTERDAY */
+    uint32_t ms;                                 /* a millisecond clock: a SURE? lasts 3 s */
+    int shapeW;                                  /* an empty slot's frame: the width of a picture taken now */
     unsigned fps;                                /* emulated frames a second before the pause (0 = hide) */
     int n3ds;                                    /* a New 3DS: the OLD 3DS SPEED setting can be changed */
     unsigned drawn;                              /* frames shown a second (fewer than fps when FRAME SKIP skips) */
@@ -47,14 +53,28 @@ typedef struct {
                                                     top screen and the Link screen per shown frame, the slowest loop */
 } LinkMenu;
 /* MENU_REDRAW: the menu changed (its settings page opened or closed, a button was given): draw it again */
-enum { MENU_NONE = -1, MENU_RESUME = 0, MENU_QUIT = 1, MENU_BORDERS = 2, MENU_REDRAW = 3, MENU_OLD3DS = 4, MENU_FRAMESKIP = 5, MENU_WIDE = 6, MENU_SAVE = 10, MENU_LOAD = 20 };   /* + slot 0-2 */
+enum { MENU_NONE = -1, MENU_RESUME = 0, MENU_QUIT = 1, MENU_BORDERS = 2, MENU_REDRAW = 3, MENU_OLD3DS = 4, MENU_FRAMESKIP = 5, MENU_WIDE = 6, MENU_CPAD = 7, MENU_SAVE = 10, MENU_LOAD = 20 };   /* + slot 0-3 */
 void link_menu_draw(uint16_t *fb, const LinkMenu *m);
+/* a tap: MENU_SAVE / MENU_LOAD + slot only when it's to happen now (an empty slot's SAVE, or a second press) */
 int link_menu_tap(int x, int y, const LinkMenu *m);
-/* B or START in the menu: back from the settings page (returns 1), or 0 to resume the game */
+/* the 3DS's own buttons on PAUSED and SAVE STATES (0.26): the D-pad moves between the buttons, A presses the one it's on
+   (the same MENU_* as a tap) */
+enum { MKEY_UP, MKEY_DOWN, MKEY_LEFT, MKEY_RIGHT, MKEY_A };
+int link_menu_key(int key, const LinkMenu *m);
+/* every frame while the menu is open: MENU_REDRAW when a SURE? ran out (3 s with no press) */
+int link_menu_poll(const LinkMenu *m);
+/* after the frontend saved (MENU_SAVE + slot) or loaded (MENU_LOAD + slot): SAVED TO SLOT n, SAVE FAILED, LOAD FAILED on
+   the page, or LOADED SLOT n on the Link screen as the game resumes */
+void link_menu_done(int act, int ok);
+int link_menu_focus(void);             /* tests: the button the D-pad is on (SAVE STATES: slot * 2 + 1 for LOAD) */
+/* B or START in the menu: back a page (returns 1; SAVE STATES' BACK), or 0 to resume the game */
 int link_menu_back(void);
+/* a short line in the Link screen's title bar for about 2 s (LOADED SLOT n, the quick save's) */
+void link_note(const char *s);
 
 /* The buttons (the menu's SETTINGS page, kept in the settings file): which 3DS button does each action. The D-pad is
- * fixed, L+X / L+Y stay the quick save and load, and Start+Select quits. */
+ * fixed (and the Circle Pad moves too unless CIRCLE PAD is off), L+X / L+Y stay the quick save and load (0.26: a state of
+ * their own, shantae.stq, not slot 1), and Start+Select quits. */
 enum { KEY3_A, KEY3_B, KEY3_X, KEY3_Y, KEY3_L, KEY3_R, KEY3_ZL, KEY3_ZR, KEY3_START, KEY3_SELECT, KEY3_N };
 enum { ACT_A, ACT_B, ACT_START, ACT_SELECT, ACT_FF, ACT_N };   /* Game Boy A, B, Start, Select; fast-forward (held) */
 int link_key(int act);                 /* the KEY3_* button for an action */
@@ -76,6 +96,10 @@ int link_old3ds(int set);
 int link_frameskip(int set);
 /* WIDE VIEW (0.15): the world beside the Game Boy's picture across the top screen, New 3DS speed only; -1 reads, 0 off, 1 on */
 int link_wide(int set);
+/* CIRCLE PAD (0.19): the Circle Pad moves like the D-pad, on by default; -1 reads, 0 off, 1 on */
+int link_cpad(int set);
+/* tests (0.22): when set, called with every string the Link screen draws and where (linkhost TEXT=1); NULL in the apps */
+extern void (*link_text_hook)(const char *s, int x, int y, int c, int size);
 /* the stylus held at (x, y) on the Link screen, or (-1, -1) when lifted: signing the ending card */
 void link_pen(int x, int y);
 /* a signed ending card, once, for the frontend to append to its file (returns the length, 0 if none) */

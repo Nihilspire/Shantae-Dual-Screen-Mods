@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.jack.shantaedual"
-    android:versionCode="45"
-    android:versionName="0.45">
+    android:versionCode="60"
+    android:versionName="0.60">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="33" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />

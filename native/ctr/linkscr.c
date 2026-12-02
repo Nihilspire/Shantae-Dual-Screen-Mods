@@ -56,9 +56,21 @@ static void glyph(int ch, int x, int y, int c) {
         if (v == 1 && x + i >= 0 && x + i < FW && y + j >= 0 && y + j < FH) F[(y + j) * FW + x + i] = COL[c];
     }
 }
-static void text(const char *s, int x, int y, int c) { for (; *s; s++, x += 8) if (*s > ' ') glyph(*s, x, y, c); }
+/* tests (0.22, linkhost TEXT=1): each string drawn, where, its colour (an index of COL) and size */
+void (*link_text_hook)(const char *s, int x, int y, int c, int size);
+static void text(const char *s, int x, int y, int c) { if (link_text_hook) link_text_hook(s, x, y, c, 1); for (; *s; s++, x += 8) if (*s > ' ') glyph(*s, x, y, c); }
 static void textR(const char *s, int xr, int y, int c) { text(s, xr - 8 * (int)strlen(s), y, c); }
 static void textC(const char *s, int xc, int y, int c) { text(s, xc - 4 * (int)strlen(s), y, c); }
+/* centred at twice the size (0.23, the boss panel's names): each font pixel 2x2 */
+static void textC2(const char *s, int xc, int y, int c) {
+    int x = xc - 8 * (int)strlen(s);
+    if (link_text_hook) link_text_hook(s, x, y, c, 2);
+    for (; *s; s++, x += 16) if (haveFont && *s > ' ') {
+        const uint8_t *t = font + (*s & 127) * 16;
+        for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++)
+            if (((t[j * 2] >> (7 - i)) & 1) && !((t[j * 2 + 1] >> (7 - i)) & 1)) rect(x + i * 2, y + j * 2, 2, 2, c);
+    }
+}
 static const char *HEART_PX[] = { ".##.##.", "#######", "#######", ".#####.", "..###..", "...#..." };
 static void heart(int x, int y, int quarters) {        /* drawn here: filled from the left by quarters */
     for (int j = 0; j < 6; j++) for (int i = 0; i < 7; i++) if (HEART_PX[j][i] == '#')
@@ -112,7 +124,7 @@ static const char *const EDGE[][3] = {
     {"WATERFALL LAKE","DRIBBLE FOUNTAIN ENT.","WATER TOWN GATES"}, {"WATER TOWN GATES","WATERFALL LAKE","RAIN STORM RIVER"},
     {"RAIN STORM RIVER","WATER TOWN GATES","SNAIL WASTELAND"}, {"SNAIL WASTELAND","RAIN STORM RIVER","ZOMBIE SWAMP"},
     {"ZOMBIE SWAMP","SNAIL WASTELAND","GHOST FOREST"}, {"GHOST FOREST","ZOMBIE SWAMP","ARCHER FOREST"},
-    {"ZOMBIE CARAVAN GATES","GHOST FOREST","ARCHER FOREST"}, {"ARCHER FOREST","GHOST FOREST","MOUNT POINTY"},
+    {"ARCHER FOREST","GHOST FOREST","MOUNT POINTY"},   /* the caravan's gates: CARAVAN below */
     {"MOUNT POINTY","ARCHER FOREST","EAGLE WASTELAND"}, {"EAGLE WASTELAND","MOUNT POINTY","MUD BOG"},
     {"BANDIT TOWN GATES",0,"EAGLE WASTELAND"}, {"MUD BOG","EAGLE WASTELAND","OASIS TOWN GATES"},
     {"OASIS TOWN GATES","MUD BOG","LADIES DESERT"}, {"LADIES DESERT","OASIS TOWN GATES",0}, {"MENS DESERT",0,"NAGA WASTELAND"},
@@ -123,6 +135,22 @@ static const char *const DOORS[][2] = { {"SCUTTLE TOWN GATES","SCUTTLE TOWN"}, {
     {"DRIBBLE FOUNTAIN ENT.","DRIBBLE FOUNTAIN"}, {"ZOMBIE SWAMP","CACKLE MOUND"}, {"MOUNT POINTY","TWINKLE PALACE"},
     {"MENS DESERT","GOLEM MINE"} };
 static const char *const LAB_TO[] = { "DRIBBLE FOUNTAIN ENT.", "MENS DESERT", "ZOMBIE SWAMP", "MOUNT POINTY", 0 };   /* as LABS */
+/* The Zombie Caravan (0.22, as world.js in Shantae Link 0.15; SHANTAE-RAM.md "Zombie Caravan"): at night its gates take
+ * the place of one of four edges, $CAB9 = 1-4. The left area's right edge and the right area's left edge lead to the gates,
+ * and the gates' own edges lead back to the two. A new game puts it at 4. It only moves once Rottytops' step $CA9D is 6;
+ * then each nightfall sets $C3FD, and the first caravan edge walked after that picks another spot (never the old one), so
+ * until then tonight's spot isn't known. */
+static const char *const CARAVAN[5][2] = { {0, 0}, {"MENS DESERT", "NAGA WASTELAND"}, {"EAGLE WASTELAND", "MUD BOG"},
+    {"RAIN STORM RIVER", "SNAIL WASTELAND"}, {"GHOST FOREST", "ARCHER FOREST"} };
+static const char *const CARAVAN_SHORT[5] = { 0, "MENS DESERT / NAGA", "EAGLE / MUD BOG", "RAIN STORM / SNAIL", "GHOST / ARCHER" };
+typedef struct { int at, was; } Caravan;                        /* at: tonight's spot, 0 = not known yet (it moves); was: its spot */
+static Caravan caravanOf(const LinkIn *in) {                    /* world.js W.caravan with shantae.js st.caravan */
+    int spot = in->peek(0xCAB9) & 255, started = (in->peek(0xCA9D) & 255) == 6, due = (in->peek(0xC3FD) & 255) != 0;
+    int night = (in->peek(0xC3EA) & 0x80) != 0;
+    Caravan c; c.was = spot >= 1 && spot <= 4 ? spot : 4;
+    c.at = started && (due || !night) ? 0 : c.was;
+    return c;
+}
 enum { RK_NONE, RK_FIELD, RK_CAVE, RK_TOWN, RK_BUILDING, RK_LAB };
 typedef struct { const char *name; int kind, n, town, door; } Place;   /* n: the cave, or the labyrinth's LABS index */
 /* world.js W.room: the room she's in from the region ($C9FA:$C9F9) and the room's corner ($C9E9, $C9EC) */
@@ -147,8 +175,8 @@ static void addWay(Way *w, int *n, const char *tag, const char *name) {
     if (*n >= 10) return;
     snprintf(w[*n].tag, sizeof w[*n].tag, "%s", tag); snprintf(w[*n].name, sizeof w[*n].name, "%s", name); (*n)++;
 }
-/* world.js W.links: where this room leads */
-static int worldLinks(const Place *p, Way *w) {
+/* world.js W.links: where this room leads (cv: the Zombie Caravan, for its gates and the four edges it can take) */
+static int worldLinks(const Place *p, const Caravan *cv, Way *w) {
     int n = 0; char b[32];
     if (p->kind == RK_TOWN) { snprintf(b, sizeof b, "%s GATES", TOWN[p->town].name); addWay(w, &n, "GATES", b); return n; }
     if (p->kind == RK_BUILDING) { addWay(w, &n, "DOOR", TOWN[p->town].name); return n; }
@@ -159,12 +187,17 @@ static int worldLinks(const Place *p, Way *w) {
         return n;
     }
     if (p->kind != RK_FIELD) return 0;
-    for (size_t i = 0; i < sizeof EDGE / sizeof EDGE[0]; i++) if (!strcmp(EDGE[i][0], p->name)) {
+    if (!strcmp(p->name, "ZOMBIE CARAVAN GATES")) {             /* its edges lead back to the areas of the spot it's on */
+        addWay(w, &n, "<", CARAVAN[cv->was][0]); addWay(w, &n, ">", CARAVAN[cv->was][1]);
+    } else for (size_t i = 0; i < sizeof EDGE / sizeof EDGE[0]; i++) if (!strcmp(EDGE[i][0], p->name)) {
         if (EDGE[i][1]) addWay(w, &n, "<", EDGE[i][1]);
         if (EDGE[i][2]) addWay(w, &n, ">", EDGE[i][2]);
     }
     if (!strcmp(p->name, "EAGLE WASTELAND")) addWay(w, &n, "SIDE", "BANDIT TOWN GATES");
-    if (!strcmp(p->name, "GHOST FOREST")) addWay(w, &n, "NIGHT", "ZOMBIE CARAVAN GATES");
+    for (int s = 1; s <= 4; s++)                                 /* the caravan's edge at night: tonight's, or the three it may move to */
+        for (int side = 0; side < 2; side++)
+            if (!strcmp(CARAVAN[s][side], p->name) && (cv->at ? s == cv->at : s != cv->was))
+                addWay(w, &n, side ? "NIGHT<" : "NIGHT>", cv->at ? "CARAVAN GATES" : "MAYBE CARAVAN");
     for (size_t i = 0; i < sizeof DOORS / sizeof DOORS[0]; i++) if (!strcmp(DOORS[i][0], p->name)) addWay(w, &n, "DOOR", DOORS[i][1]);
     for (int c = 1; c < 13; c++) for (int s = 0; s < 2; s++)
         if (CAVES[c][s] && !strcmp(CAVES[c][s], p->name)) {
@@ -487,10 +520,16 @@ int link_border(uint16_t *buf, const LinkIn *in) {
     if (!themeChanged && sig == lastHudSig && bordTick++) return 0;
     lastHudSig = sig;
     F = buf; FW = TOP_W; FH = TOP_H;
-    /* the tile, tiled across the screen and darkened (as Android's 0xA0 black wash) */
-    for (int y = 0; y < TOP_H; y++) for (int x = 0; x < TOP_W; x++) {
-        uint16_t c = thKey >= 0 ? thBlock[(y & 15) * 16 + (x & 15)] : 0;
-        buf[y * TOP_W + x] = (uint16_t)((((c >> 11) * 3 / 8) << 11) | ((((c >> 5) & 63) * 3 / 8) << 5) | ((c & 31) * 3 / 8));
+    /* the tile, darkened (as Android's 0xA0 black wash) once for its 256 pixels, then tiled across the screen. 0.19: the
+       wash was worked out for each of the 96,000 pixels, once a second while the clock ran */
+    uint16_t dk[256];
+    for (int i = 0; i < 256; i++) {
+        uint16_t c = thKey >= 0 ? thBlock[i] : 0;
+        dk[i] = (uint16_t)((((c >> 11) * 3 / 8) << 11) | ((((c >> 5) & 63) * 3 / 8) << 5) | ((c & 31) * 3 / 8));
+    }
+    for (int y = 0; y < TOP_H; y++) {
+        const uint16_t *r = dk + (y & 15) * 16; uint16_t *d = buf + y * TOP_W;
+        for (int x = 0; x < TOP_W; x += 16) memcpy(d + x, r, (size_t)(TOP_W - x < 16 ? TOP_W - x : 16) * 2);
     }
     for (int i = 0; i < 4; i++) {                               /* the frame: shade, accent, black edge */
         uint16_t c = i == 0 ? thShade : i < 3 ? thAccent : 0;
@@ -563,7 +602,8 @@ static struct {
     uint8_t old3ds;                                             /* 0.11: OLD 3DS SPEED */
     uint8_t frameskip;                                          /* 0.12: FRAME SKIP */
     uint8_t narrow;                                             /* 0.15: WIDE VIEW off. Named so: older files hold 0 here, and it's on by default */
-} prefs = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, 0 };
+    uint8_t nocpad;                                             /* 0.19: CIRCLE PAD off (it moves like the D-pad by default); in the struct's padding, so the file stays 68 bytes */
+} prefs = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, 0, 0, 0 };
 static int prefsDirty;
 static struct { int ok, frames, gems, hearts, night; uint8_t items[12]; } pv;
 static void trackStats(const LinkIn *in) {
@@ -599,6 +639,7 @@ void link_prefs_load(const uint8_t *buf, size_t n) {
     if (prefs.old3ds > 1) prefs.old3ds = 0;
     if (prefs.frameskip > 1) prefs.frameskip = 0;
     if (prefs.narrow > 1) prefs.narrow = 0;
+    if (prefs.nocpad > 1) prefs.nocpad = 0;
 }
 /* the buttons: defaults A, B, START, SELECT and R for fast-forward */
 static const uint8_t KEY_DEF[ACT_N] = { KEY3_A, KEY3_B, KEY3_START, KEY3_SELECT, KEY3_R };
@@ -614,6 +655,10 @@ int link_old3ds(int set) {
 int link_frameskip(int set) {
     if (set >= 0 && set != prefs.frameskip) { prefs.frameskip = (uint8_t)set; prefsDirty = 1; }
     return prefs.frameskip;
+}
+int link_cpad(int set) {
+    if (set >= 0 && set != !prefs.nocpad) { prefs.nocpad = (uint8_t)!set; prefsDirty = 1; }
+    return !prefs.nocpad;
 }
 int link_wide(int set) {
     if (set >= 0 && set == prefs.narrow) { prefs.narrow = (uint8_t)!set; prefsDirty = 1; }
@@ -649,7 +694,12 @@ static const struct { uint8_t t0, t1; const char *name, *where; uint8_t bank; ui
     {142,0,"CROW","MENS DESERT",0xD8,0x6829}, {192,0,"GARY","TWINKLE PALACE",0xD0,0x7589},
     {204,0,"BOB","TWINKLE PALACE",0xDC,0x7BD9}, {211,212,"FLYING TINKERBAT","RISKY'S ISLAND",0xE0,0x48D6},
     {208,0,"STEAM TINKERBAT","RISKY'S ISLAND",0xE0,0x4219}, {209,0,"TINKER STACK","RISKY'S ISLAND",0xE0,0x50D2},
-    {172,215,"TINKERBAT","SCUTTLE DOCKS, RISKY'S ISLAND",0x7D,0x4DC8}, {31,220,"RISKY BOOTS","RISKY'S ISLAND",0x5F,0x6BFB} };
+    /* Risky Boots: only her fight in the hideout (type 220). Type 31 is her in the Dribble Fountain scenes, which lit her
+       up long before any fight (0.20, as monsters.js in Link 0.14) */
+    {172,215,"TINKERBAT","SCUTTLE DOCKS, RISKY'S ISLAND",0x7D,0x4DC8}, {220,0,"RISKY BOOTS","RISKY'S ISLAND",0x5F,0x6BFB},
+    /* Dribble Fountain's (Android 0.46): at the end, so a saved list keeps its entries (link_monsters_load) */
+    {26,0,"EYE BUBBLE","DRIBBLE FOUNTAIN",0x55,0x51DD}, {27,0,"MERMAN","DRIBBLE FOUNTAIN",0x55,0x78FD},
+    {28,0,"WATER SPIRIT","DRIBBLE FOUNTAIN",0x57,0x665D}, {29,0,"SEA URCHIN","DRIBBLE FOUNTAIN",0x63,0x6E79} };
 #define NMON ((int)(sizeof MON / sizeof MON[0]))
 static struct { uint8_t seen[NMON], night[NMON], pal[NMON][64]; } mons;
 static int monsDirty;
@@ -661,7 +711,12 @@ size_t link_monsters_save(uint8_t *buf, size_t cap) {
     return 4 + sizeof mons;
 }
 void link_monsters_load(const uint8_t *buf, size_t n) {
-    if (n == 4 + sizeof mons && !memcmp(buf, "SDM1", 4)) memcpy(&mons, buf + 4, sizeof mons);
+    if (n < 4 || memcmp(buf, "SDM1", 4)) return;
+    /* a list saved with fewer entries (46 before Dribble Fountain's): seen[old], night[old], pal[old][64], new entries unmet */
+    size_t old = (n - 4) / 66;
+    if ((n - 4) % 66 || old == 0 || old > (size_t)NMON) return;
+    memset(&mons, 0, sizeof mons);
+    memcpy(mons.seen, buf + 4, old); memcpy(mons.night, buf + 4 + old, old); memcpy(mons.pal, buf + 4 + 2 * old, old * 64);
 }
 static int monOfNode(const LinkIn *in, int bank, unsigned pc) {     /* the MON entry of a live object's script, or -1 */
     int t = -1; unsigned best = 0; const uint8_t *tt = in->rom + 0x0A * 0x4000;
@@ -703,12 +758,18 @@ void link_work(const LinkIn *in) {
 enum { P_SHANTAE, P_MAP, P_PROGRESS };
 static int page;
 static int lastSel, tick;
-static uint8_t lastSig[72];
+#define SIG_BOSS 4                                              /* bosses in lastSig: 64 + 5 bytes each, then page, dance pop-up, fps */
+static uint8_t lastSig[64 + SIG_BOSS * 5 + 4];
+static int bossPanelOn;                                         /* a boss fight on the MAP page: the panel, not the map */
+/* 0.26: a short line in the title bar instead of the place, ~2 s (link_draw runs ~6 times a second): LOADED SLOT n after
+   the menu's load, and the quick save and load's (L+X / L+Y) */
+static char noteTxt[32]; static int noteT;
+void link_note(const char *s) { snprintf(noteTxt, sizeof noteTxt, "%s", s); noteT = tick + 12; memset(lastSig, 0xFF, sizeof lastSig); }
 /* drag on the Link screen (dx, dy in Link pixels): pans the map */
 static int mcard, signScroll;
 void link_drag(int dx, int dy, const LinkIn *in) {
     (void)in;
-    if (page != P_MAP) return;
+    if (page != P_MAP || bossPanelOn) return;
     if (mcard == 5) signScroll -= dy;                           /* C_SIGNS: the signpost list scrolls */
     else map_pan(dx, dy);
 }
@@ -797,7 +858,12 @@ static int completion(const St *s, Row R[6]) {
     int done = 0, total = 0; for (int i = 0; i < 6; i++) { R[i] = r[i]; done += r[i].got; total += r[i].of; }
     return done * 100 / total;
 }
-static void hms(char *b, size_t n, long frames) { long s = frames * 10000 / 597275; snprintf(b, n, "%ld:%02ld:%02ld", s / 3600, s / 60 % 60, s % 60); }
+/* frames -> h:mm:ss at the Game Boy's 59.7275 Hz. 0.21: in 64 bits; `long` is 32 bits on the 3DS, so frames * 10000
+   overflowed past 214,748 frames (about an hour) and PLAY TIME went negative and counted down (the count itself was right) */
+static void hms(char *b, size_t n, long frames) {
+    long s = (long)((long long)frames * 10000 / 597275);
+    snprintf(b, n, "%ld:%02ld:%02ld", s / 3600, s / 60 % 60, s % 60);
+}
 
 enum { V_ITEMS, V_STORY, V_STATS, V_MONSTERS };                 /* as kept in the settings file */
 static int storyOpen, statArm;
@@ -1151,39 +1217,95 @@ static void cardSave(void) {
     card.saved = 1;
 }
 
-/* ------------------------------------------------------------------ boss bars (link.js readBoss, 0.20)
- * HP lives in the boss's object node (WRAM bank 3, nodes every $7E from $D000). Risky's ship fight (map $03): the
- * Tinker ship's node at $D276, HP at +$64; Risky's node at $D0FC, HP at +$63. A bar shows only while that node runs the
- * boss's script (bank $1A, a PC in its range). Risky waits at full HP (64) until her turn. */
-static const struct { const char *name; uint16_t node; uint8_t hp, bank; uint16_t lo, hi; uint8_t full, hidden; } BOSS[] = {
-    { "TINKER SHIP", 0x276, 0x64, 0x1A, 0x5300, 0x5600, 10, 0 }, { "RISKY BOOTS", 0x0FC, 0x63, 0x1A, 0x4D00, 0x5000, 0, 64 } };
-#define NBOSS 2
-static int bossMax[NBOSS], bossHp[NBOSS];                       /* bossHp 0: no bar */
+/* ------------------------------------------------------------------ boss health (link.js 0.20; the panel 0.16; all bosses 0.17)
+ * A boss is an object node (WRAM bank 3, 32 of them every $7E from $D000): the one that runs the boss's script. Which slot
+ * that is differs from fight to fight, so every slot is looked at, and the map id ($CBFD) isn't used: only warps and reloads
+ * write it. Each entry: the script bank and the PC windows its fight uses (no other object of that fight does), the full
+ * health, and where the health is (a kind and an offset). In a fight the MAP page shows the panel instead of the map; the
+ * other pages keep the small bar. Numbers and how they were found: SHANTAE-RAM.md "Object nodes and bosses". */
+enum { BH_8, BH_16, BH_ADDR, BH_HITS, BH_TANK };   /* 8-bit in the node; 16-bit in the node, below 0 when beaten; the same at $C021;
+                                                      a count of hits taken; the Tinkertank (its parts and core) */
+static const struct { const char *name; uint8_t bank, kind, off, full; uint16_t win[2][2]; } BOSS[] = {
+    { "TINKER SHIP", 0x1A, BH_8, 0x64, 10, {{0x5300, 0x5600}} },         /* 1 off a hit */
+    { "GIANT EYE", 0x1B, BH_ADDR, 0, 8, {{0x4FE0, 0x5750}} },            /* Dribble Fountain, 2 off a hit */
+    { "GOLEM", 0x25, BH_16, 0x64, 39, {{0x5575, 0x55D4}} },              /* Golem Mine, 2 off a hit */
+    { "HORNED KNIGHT", 0x25, BH_16, 0x64, 29, {{0x6600, 0x7300}} },      /* Cackle Mound, 1 off a whip hit */
+    { "DRAGON RIDER", 0x27, BH_16, 0x6D, 11, {{0x6D00, 0x7780}} },       /* Twinkle Palace (0.25: the user's name, was PILLAR MASK),
+                                                                            1 off a whip hit while it's down */
+    { "TINKERTANK", 0x1B, BH_TANK, 0x63, 39, {{0x6CB0, 0x6CC6}} },       /* four cogs, their stones, then the core */
+    { "RISKY BOOTS", 0x17, BH_HITS, 0x6A, 25, {{0x4FF0, 0x6600}, {0x6610, 0x6F00}} } };   /* the hideout */
+#define NBOSS ((int)(sizeof BOSS / sizeof BOSS[0]))
+#define NODE(i) ((i) * 0x7E)
+static struct { const char *name; int hp, max; } boss[NBOSS + 2]; static int nboss;   /* the bosses up now, in BOSS's order */
+static void bossAdd(const char *name, int hp, int max) { if (nboss < NBOSS + 2) { boss[nboss].name = name; boss[nboss].hp = hp; boss[nboss++].max = max; } }
+static int nodeB(const LinkIn *in, int i, int o) { return in->wram(3, NODE(i) + o) & 255; }
+static int nodeW(const LinkIn *in, int i, int o) { return nodeB(in, i, o) | nodeB(in, i, o + 1) << 8; }
+/* the Tinkertank: the cogs and stones left ($C015-$C018, one per corner: 0 whole, 1 cog broken, 2 and 3 its stone too; the
+ * coloured stones were LAMPS until 0.25, the user's word), and the core behind the shutter (39, only hit once all four stones
+ * are broken): the node with the core's hook, 39 while it isn't loaded. The core is beaten below 0, so it's shown one more
+ * (0.25, link.js Link 0.19): 40 full, 1 at its last hit */
+static void readTank(const LinkIn *in, int b) {
+    int core = BOSS[b].full, cogs = 0, stones = 0;
+    for (int j = 0; j < 32; j++) {
+        int hk = nodeW(in, j, 0x1B);
+        if (nodeB(in, j, 0x19) == 0x1B && nodeB(in, j, 0x1A) == 0xC3 && hk >= 0x71A0 && hk < 0x7300) { core = nodeW(in, j, BOSS[b].off); break; }
+    }
+    if (core > 0x7FFF) return;                                  /* beaten */
+    for (int i = 0; i < 4; i++) { int v = rd(in, 0xC015 + i) & 0x7F; cogs += !v; stones += v < 2; }
+    bossAdd(BOSS[b].name, (core < BOSS[b].full ? core : BOSS[b].full) + 1, BOSS[b].full + 1);
+    if (cogs) bossAdd("COGS LEFT", cogs, 4);
+    if (stones) bossAdd("STONES LEFT", stones, 4);
+}
 static void readBoss(const LinkIn *in, const St *s) {
-    for (int i = 0; i < NBOSS; i++) {
-        bossHp[i] = 0;
-        if (s->map != 3) { bossMax[i] = 0; continue; }
-        if (s->state != 2 || !in->wram) continue;
-        int o = BOSS[i].node, pc = in->wram(3, o + 2) | in->wram(3, o + 3) << 8, bank = in->wram(3, o + 4), hp = in->wram(3, o + BOSS[i].hp) & 255;
-        if (bank != BOSS[i].bank || pc < BOSS[i].lo || pc >= BOSS[i].hi) continue;
-        if (bossMax[i] < BOSS[i].full) bossMax[i] = BOSS[i].full;
-        if (hp > bossMax[i]) bossMax[i] = hp;
-        if (BOSS[i].hidden && hp == BOSS[i].hidden && bossMax[i] == hp) continue;
-        bossHp[i] = hp;
+    nboss = 0;
+    if (s->state != 2 || !in->wram) return;
+    uint8_t stt[32], bk[32]; int pc[32];
+    for (int i = 0; i < 32; i++) { stt[i] = nodeB(in, i, 0); bk[i] = nodeB(in, i, 4); pc[i] = nodeW(in, i, 2); }
+    for (int b = 0; b < NBOSS; b++) {
+        int at = -1;
+        for (int i = 0; i < 32 && at < 0; i++) if (stt[i] != 0xFF && bk[i] == BOSS[b].bank)
+            for (int w = 0; w < 2; w++) if (pc[i] >= BOSS[b].win[w][0] && pc[i] < BOSS[b].win[w][1]) at = i;
+        if (at < 0) continue;
+        int hp, k = BOSS[b].kind, o = BOSS[b].off;
+        if (k == BH_TANK) { readTank(in, b); continue; }
+        if (k == BH_ADDR) hp = rd16(in, 0xC021);
+        else if (k == BH_16) hp = nodeW(in, at, o);
+        else { hp = nodeB(in, at, o); if (k == BH_HITS) hp = hp >= BOSS[b].full ? 0 : BOSS[b].full - hp; }
+        int full = BOSS[b].full;
+        if (k == BH_16 || k == BH_ADDR) {                       /* a 16-bit count ends below zero: beaten */
+            if (hp > 999) continue;
+            hp++; full++;                                        /* 0.25 (link.js Link 0.19): shown one more, so the last hit is at 1 */
+        } else if (hp <= 0) continue;                            /* the ship and Risky are beaten at 0 already */
+        bossAdd(BOSS[b].name, hp, hp > full ? hp : full);
     }
 }
-static void drawBoss(void) {
-    int n = 0; for (int i = 0; i < NBOSS; i++) n += bossHp[i] > 0;
-    int w = 200, x = LINK_W - w - 6, y = 218 - n * 22;
-    for (int i = 0; i < NBOSS; i++) {
-        if (bossHp[i] <= 0) continue;
-        char b[16]; int hp = bossHp[i], mx = bossMax[i] > 0 ? bossMax[i] : 1;
+static int bossBar(int i, int w) { int m = boss[i].max > 0 ? boss[i].max : 1, h = boss[i].hp; return w * (h > m ? m : h) / m; }
+static int bossLow(int i) { return boss[i].hp * 4 <= boss[i].max; }   /* a quarter or less: red */
+static void drawBoss(void) {                                    /* the small bars on the other pages */
+    int w = 200, x = LINK_W - w - 6, y = 218 - nboss * 22;
+    for (int i = 0; i < nboss; i++, y += 22) {
+        char b[16];
         rect(x, y, w, 20, BG); rect(x, y, w, 1, RED); rect(x, y + 19, w, 1, RED); rect(x, y, 1, 20, RED); rect(x + w - 1, y, 1, 20, RED);
-        text(BOSS[i].name, x + 4, y + 3, WHITE);
-        snprintf(b, sizeof b, "%d/%d", hp, mx); textR(b, x + w - 4, y + 3, LGREY);
+        text(boss[i].name, x + 4, y + 3, WHITE);
+        snprintf(b, sizeof b, "%d/%d", boss[i].hp, boss[i].max); textR(b, x + w - 4, y + 3, LGREY);
         rect(x + 4, y + 13, w - 8, 4, HEART0);
-        rect(x + 4, y + 13, (w - 8) * (hp > mx ? mx : hp) / mx, 4, hp * 4 <= mx ? RED : HEART);
-        y += 22;
+        rect(x + 4, y + 13, bossBar(i, w - 8), 4, bossLow(i) ? RED : HEART);
+    }
+}
+/* the MAP page in a fight, instead of the map (link.js drawBossPanel): a box per entry with the name, a bar and the numbers */
+static void drawBossPanel(void) {
+    int n = nboss, gap = 8, ph = 199, bh = (ph - gap * (n + 1)) / n, w = LINK_W, bw = w - 16;
+    if (bh > 84) bh = 84;
+    if (bh < 44) bh = 44;
+    int top = (ph - n * bh - (n - 1) * gap) / 2; if (top < gap) top = gap;
+    for (int i = 0; i < n; i++) {
+        int y = 21 + top + i * (bh + gap), by = y + bh - 26, low = bossLow(i); char b[16];
+        rect(0, y, w, bh, BG);
+        rect(0, y, w, 1, RED); rect(0, y + bh - 1, w, 1, RED); rect(0, y, 1, bh, RED); rect(w - 1, y, 1, bh, RED);
+        textC2(boss[i].name, w / 2, y + 6, WHITE);
+        rect(8, by, bw, 10, HEART0); rect(8, by, bossBar(i, bw), 10, low ? RED : HEART);
+        for (int k = 1; k < 10; k++) rect(8 + (bw * k + 5) / 10, by, 1, 10, BG);
+        snprintf(b, sizeof b, "%d / %d", boss[i].hp, boss[i].max); textC(b, w / 2, y + bh - 12, low ? RED : LGREY);
     }
 }
 
@@ -1217,6 +1339,7 @@ static void arrow(int x, int y, int right, int c) {
     for (int j = 0; j < 7; j++) for (int i = 0; i < 7; i++) if (A[j][i] == '#') rect(x + (right ? 6 - i : i), y + j, 1, 1, c);
 }
 static void textArrows(const char *s, int x, int y, int c) {   /* text, with '<' and '>' as arrows */
+    if (link_text_hook) link_text_hook(s, x, y, c, 1);
     for (; *s; s++, x += 8) { if (*s == '<' || *s == '>') arrow(x, y, *s == '>', c); else if (*s > ' ') glyph(*s, x, y, c); }
 }
 typedef struct { char a[36]; int ca; char b[40]; int cb; char r[16]; int cr; int hi; } CRow;
@@ -1231,7 +1354,8 @@ static int townDoorList(int k, int *out) {                      /* a town's door
 static void mapCards(const LinkIn *in, const St *s) {
     int tb = rd(in, 0xC9FA), th = rd(in, 0xC9F9);
     Place pl = worldRoom(tb, th, rd16(in, 0xC9E9), rd16(in, 0xC9EC));
-    Way ways[12]; int nw = worldLinks(&pl, ways);
+    Caravan cv = caravanOf(in);
+    Way ways[12]; int nw = worldLinks(&pl, &cv, ways);
     if (map_has_genie()) addWay(ways, &nw, "G", "GUARDIAN GENIE");
     int hl[4], ht[4], known = map_left(hl, ht), left = 0, total = 0;
     for (int k = 0; k < 4; k++) { left += hl[k]; total += ht[k]; }
@@ -1311,8 +1435,16 @@ static void mapCards(const LinkIn *in, const St *s) {
             else snprintf(b, sizeof b, "ALL FIREFLIES HERE GOT");
             ROW(b, hl[1] ? INK : GREEN, "", WHITE);
         } else ROW("NO FIREFLIES IN THIS AREA", GREY, "", WHITE);
-        ROW("THE ZOMBIE CARAVAN ONLY", LGREY, "", WHITE);
-        ROW("APPEARS AT NIGHT", LGREY, "", WHITE);
+        /* the Zombie Caravan (0.22, map.js caravanRows): the two areas its gates are between tonight, or, while a move is
+           due, the three spots it can move to. This card fits 33 letters a row, so the page's full rows */
+        ROW(night ? "ZOMBIE CARAVAN TONIGHT" : "ZOMBIE CARAVAN AT NIGHT", TEAL, "", WHITE);
+        if (cv.at) {
+            snprintf(b, sizeof b, "BETWEEN %s", CARAVAN[cv.at][0]); ROW(b, WHITE, "", WHITE);
+            snprintf(b, sizeof b, "AND %s", CARAVAN[cv.at][1]); ROW(b, WHITE, "", WHITE);
+        } else {
+            ROW("IT MOVES: ONE OF THESE", LGREY, "", WHITE);
+            for (int sp = 1; sp <= 4; sp++) if (sp != cv.was) { snprintf(b, sizeof b, " %s", CARAVAN_SHORT[sp]); ROW(b, WHITE, "", WHITE); }
+        }
         if (!night && known && hl[1]) ROW("FIREFLIES DIM ON THE MAP", GREY, "", WHITE);
     } else if (mcard == C_ROOMS) snprintf(title, sizeof title, "ALL ROOMS HERE");
     else if (mcard == C_SIGNS) snprintf(title, sizeof title, "SEQUIN LAND SIGNPOSTS");
@@ -1379,11 +1511,15 @@ int link_draw(uint16_t *fb, const LinkIn *in) {
         int age = tick - dp.t, dx = s.x - dp.x, dy = s.y - dp.y;
         if (age > 120 || s.map != dp.map || (age > 4 && (dx > 3 || dx < -3 || dy > 3 || dy < -3))) dp.on = 0;
     }
-    uint8_t sig[72]; memset(sig, 0, sizeof sig);
+    uint8_t sig[sizeof lastSig]; memset(sig, 0, sizeof sig);
     memcpy(sig, &s, 64 < sizeof s ? 64 : sizeof s);
     readBoss(in, &s);
-    sig[64] = bossHp[0]; sig[65] = bossMax[0]; sig[66] = bossHp[1]; sig[67] = bossMax[1];
-    sig[68] = page; sig[69] = dp.on | adBusy() << 1; sig[70] = in->fps; sig[71] = in->fps >> 8;
+    bossPanelOn = page == P_MAP && nboss > 0;
+    for (int i = 0; i < nboss && i < SIG_BOSS; i++) {           /* id (by its name), hp and max: redraw when they change */
+        uint8_t *q = sig + 64 + i * 5;
+        q[0] = (uint8_t)(boss[i].name[0] + boss[i].name[1]); q[1] = boss[i].hp & 255; q[2] = boss[i].hp >> 8; q[3] = boss[i].max & 255; q[4] = 1;
+    }
+    sig[sizeof lastSig - 4] = page; sig[sizeof lastSig - 3] = dp.on | adBusy() << 1 | (noteT > tick) << 2; sig[sizeof lastSig - 2] = in->fps; sig[sizeof lastSig - 1] = in->fps >> 8;
     /* the map follows the camera and STATS counts the time: those are always drawn */
     if (!memcmp(sig, lastSig, sizeof sig) && tick > 1 && page == P_SHANTAE) return 0;
     memcpy(lastSig, sig, sizeof sig);
@@ -1391,6 +1527,7 @@ int link_draw(uint16_t *fb, const LinkIn *in) {
     rect(0, 0, LINK_W, LINK_H, BG);
     if (s.state != 2 && s.state != 5 && s.maxHearts == 0) {             /* title, file select: nothing to show yet */
         textC("SHANTAE DUAL 3DS", 160, 100, GOLD); textC("START OR CONTINUE A GAME", 160, 120, GREY);
+        if (noteT > tick) textC(noteTxt, 160, 140, GREEN);      /* 0.26: a quick save or load here */
         gear(GEAR_X, GEAR_Y, LGREY);
         return 1;
     }
@@ -1398,12 +1535,14 @@ int link_draw(uint16_t *fb, const LinkIn *in) {
     char b[48], t[16];
     int night = (s.time & 0x8000) != 0, left = ((night ? 0x10000 : 0x8000) - s.time) / 4;
     mmss(t, sizeof t, left);
-    text(s.area[0] ? s.area : "SHANTAE", 6, 6, GOLD);
+    if (noteT > tick) text(noteTxt, 6, 6, GREEN);               /* 0.26: LOADED SLOT n, QUICK SAVED ... */
+    else text(s.area[0] ? s.area : "SHANTAE", 6, 6, GOLD);
     snprintf(b, sizeof b, "%s %s", night ? "DAWN" : "DUSK", t); textR(b, GEAR_X - 6, 6, night ? PURPLE : GOLD);
     gear(GEAR_X, GEAR_Y, LGREY);
     rect(0, 18, LINK_W, 1, SEL);
     if (page == P_SHANTAE) pageShantae(&s);
     else if (page == P_PROGRESS) pageProgress(&s, in);
+    else if (bossPanelOn) drawBossPanel();                      /* a boss fight: its health instead of the map and its cards (link.js drawWorld) */
     else {
         if (!map_draw(fb, 0, 21, LINK_W, 199, in, drawIcon, mapTag)) textC(map_status(), 160, 116, GREY);
         else {                                                  /* the zoom level in the map's corner (tap to change) */
@@ -1412,7 +1551,7 @@ int link_draw(uint16_t *fb, const LinkIn *in) {
         }
         mapCards(in, &s);
     }
-    drawBoss();
+    if (!bossPanelOn) drawBoss();
     if (dp.on) dancePop(&s);
     /* tab bar */
     static const char *TABS[] = { "SHANTAE", "MAP", "PROGRESS" };
@@ -1424,9 +1563,13 @@ int link_draw(uint16_t *fb, const LinkIn *in) {
     return 1;
 }
 
-static int menuPage, listenAct = -1;                            /* the menu: 0 slots, 1 settings; the button being given */
+enum { MP_PAUSED, MP_SETTINGS, MP_STATES };                     /* the menu's pages */
+static int menuPage, listenAct = -1;                            /* the page; on SETTINGS, the action waiting for a button */
+static int menuFocus, armSlot = -1, armAct, menuMsgCol;          /* 0.26: the D-pad's button, the armed one (SURE?), the message's colour */
+static uint32_t armUntil; static char menuMsg[32];
+static void menuReset(int pg) { menuPage = pg; listenAct = -1; menuFocus = 0; armSlot = -1; menuMsg[0] = 0; }
 int link_tap(int x, int y, const LinkIn *in) {
-    if (x >= GEAR_X - 8 && y < 20) { menuPage = 0; listenAct = -1; return LINK_TAP_MENU; }
+    if (x >= GEAR_X - 8 && y < 20) { menuReset(MP_PAUSED); return LINK_TAP_MENU; }
     if (card.on) {                                              /* the ending card: CLEAR and SAVE */
         if (!card.saved && y >= 212 && y < 230) {
             if (x >= 204 && x < 252) { memset(sigPx, 0, sizeof sigPx); card.penX = -1; }
@@ -1447,6 +1590,7 @@ int link_tap(int x, int y, const LinkIn *in) {
         return -1;
     }
     if (page == P_MAP && y >= 21 && y < 220) {
+        if (bossPanelOn) return -1;                             /* the boss panel: nothing to tap */
         for (int i = 0; i < nside; i++)                         /* a side button: its card (again: closed) */
             if (x >= side[i].x && x < side[i].x + side[i].w && y >= side[i].y && y < side[i].y + side[i].h) {
                 mcard = mcard == side[i].key ? C_NONE : side[i].key;
@@ -1464,9 +1608,11 @@ int link_tap(int x, int y, const LinkIn *in) {
         else if (prefs.progView == V_STATS && y >= 192 && y < 214 && x >= 240) {
             if (statArm <= tick) statArm = tick + 24;           /* tap again within ~4 s */
             else {
-                int32_t b = prefs.borders, v = prefs.progView; uint8_t k[8], nw = prefs.narrow; memcpy(k, prefs.keys, sizeof k);
+                int32_t b = prefs.borders, v = prefs.progView; uint8_t k[8], nw = prefs.narrow, o3 = prefs.old3ds, fs = prefs.frameskip, nc = prefs.nocpad;
+                memcpy(k, prefs.keys, sizeof k);
                 memset(&prefs, 0, sizeof prefs); prefs.borders = b; prefs.progView = v; prefs.narrow = nw; prefs.since = (int64_t)time(NULL);
                 memcpy(prefs.keys, k, sizeof k);
+                prefs.old3ds = o3; prefs.frameskip = fs; prefs.nocpad = nc;   /* 0.19: RESET counts only the stats (it cleared these two) */
                 prefsDirty = 1; statArm = 0;
             }
         }
@@ -1489,20 +1635,78 @@ const char *link_place(const LinkIn *in) {
 }
 
 /* ------------------------------------------------------------------ the menu (gear)
- * Three slots side by side: a picture of the game when it was saved, the place, SAVE and LOAD. RESUME and QUIT below. */
-#define SLOT_X(i) (8 + (i) * 104)
-#define SLOT_Y 30
+ * PAUSED: RESUME, SAVE STATES, SETTINGS, QUIT. SAVE STATES (0.26, the Dual Playbook's 12-save-states.md; 0.1-0.25 had three
+ * slots side by side on the first page, saving and loading at a tap): four cards, 2 x 2, each the game's picture when it was
+ * saved (or a dim EMPTY frame), SLOT n, when (or EMPTY, 0.27), the place, and SAVE and LOAD. SAVE on an empty slot saves at once; SAVE on a
+ * used one and LOAD arm (red, SURE?) and a second press acts; LOAD on an empty slot is dim. One armed button at a time:
+ * another button, BACK or 3 s without a press disarm it. The line under the cards says what the second press will do. */
+#define CARD_W 154
+#define CARD_H 88
+#define CARD_X(i) (4 + ((i) & 1) * 158)
+#define CARD_Y(i) (24 + ((i) >> 1) * 93)
+#define CB_W 68                                                 /* SAVE and LOAD in a card */
+#define CB_H 13
+#define CB_X(k) ((k) ? 80 : 6)
+#define CB_Y 74
+#define PAUSE_Y(i) (30 + (i) * 40)
 static void button(int x, int y, int w, int h, const char *label, int on) {
     rect(x, y, w, h, on ? SEL : PANEL);
     rect(x, y, w, 1, on ? GOLD : GREY); rect(x, y + h - 1, w, 1, on ? GOLD : GREY);
     rect(x, y, 1, h, on ? GOLD : GREY); rect(x + w - 1, y, 1, h, on ? GOLD : GREY);
     textC(label, x + w / 2, y + (h - 8) / 2, on ? WHITE : GREY);
 }
+static void focusBox(int x, int y, int w, int h) {             /* where the D-pad is: a white edge round the button */
+    rect(x - 2, y - 2, w + 4, 1, WHITE); rect(x - 2, y + h + 1, w + 4, 1, WHITE);
+    rect(x - 2, y - 2, 1, h + 4, WHITE); rect(x + w + 1, y - 2, 1, h + 4, WHITE);
+}
+/* days from 1970-01-01 to a calendar date (Howard Hinnant's days_from_civil) */
+static long dayNo(const struct tm *t) {
+    int y = t->tm_year + 1900, m = t->tm_mon + 1, d = t->tm_mday;
+    y -= m <= 2;
+    long era = (y >= 0 ? y : y - 399) / 400; unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (unsigned)((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1), doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (long)doe - 719468;
+}
+/* when a slot was saved, on the console's clock (local time: a 3DS keeps no time zone): TODAY 14:05, YESTERDAY 9:12,
+   NOV 3 14:05, another year NOV 3 2025 */
+static void whenText(char *b, size_t n, int64_t when, int64_t now) {
+    static const char *const MON3[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
+    time_t tw = (time_t)when, tn = (time_t)now; struct tm a, c;
+    b[0] = 0;
+    if (!localtime_r(&tw, &a) || !localtime_r(&tn, &c)) return;
+    long d = dayNo(&c) - dayNo(&a);
+    if (d == 0) snprintf(b, n, "TODAY %d:%02d", a.tm_hour, a.tm_min);
+    else if (d == 1) snprintf(b, n, "YESTERDAY %d:%02d", a.tm_hour, a.tm_min);
+    else if (a.tm_year == c.tm_year) snprintf(b, n, "%s %d %d:%02d", MON3[a.tm_mon], a.tm_mday, a.tm_hour, a.tm_min);
+    else snprintf(b, n, "%s %d %d", MON3[a.tm_mon], a.tm_mday, a.tm_year + 1900);
+}
+/* the place in a card's 18 characters: the three longer names shortened, anything else cut with "." */
+static void placeFit(char *o, size_t n, const char *s) {
+    static const char *const SHORT[][2] = { { "DRIBBLE FOUNTAIN ENT.", "DRIBBLE FOUNTAIN" }, { "SHANTAE'S LIGHTHOUSE", "LIGHTHOUSE" },
+                                            { "ZOMBIE CARAVAN GATES", "CARAVAN GATES" } };
+    for (size_t k = 0; k < sizeof SHORT / sizeof SHORT[0]; k++) if (!strcmp(s, SHORT[k][0])) { snprintf(o, n, "%s", SHORT[k][1]); return; }
+    if (strlen(s) <= 18) { snprintf(o, n, "%s", s); return; }
+    snprintf(o, n, "%.17s", s);
+    for (size_t l = strlen(o); l && o[l - 1] == ' '; l--) o[l - 1] = 0;
+    strncat(o, ".", n - strlen(o) - 1);
+}
+/* Shantae from the SHANTAE page at a third (24 x 45), dimmed: a used slot without its picture (the Playbook: the game's
+   logo, dimmed, never a blank box) */
+static void figSmall(int x, int y, int a) {
+    for (int j = 0; j < FIG_H / 3; j++) for (int i = 0; i < FIG_W / 3; i++) {
+        uint16_t c = FIG_KEY;
+        for (int k = 0; k < FIG_N; k++) { uint16_t s = figL[k][(j * 3 + 1) * FIG_W + i * 3 + 1]; if (s != FIG_KEY) c = s; }
+        if (c == FIG_KEY || x + i < 0 || x + i >= FW || y + j < 0 || y + j >= FH) continue;
+        uint16_t *d = &F[(y + j) * FW + x + i]; *d = blend565(*d, c, a);
+    }
+}
 /* the SETTINGS page (0.10): the top screen's borders, OLD 3DS SPEED (0.11), and which 3DS button does each action */
 static const char *const KEY3_NAME[KEY3_N] = { "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "START", "SELECT" };
 static const char *const ACT_NAME[ACT_N] = { "GAME BOY A", "GAME BOY B", "START", "SELECT", "FAST-FORWARD" };
-#define SYS_ROW(i) (30 + (i) * 17)
-#define SET_ROW(i) (117 + (i) * 17)
+/* rows 14 px high, 15 apart (0.19: the BUTTONS box has a sixth row, CIRCLE PAD) */
+#define ROW_H 14
+#define SYS_ROW(i) (30 + (i) * 15)
+#define SET_ROW(i) (105 + (i) * 15)
 static void fpsLine(const LinkMenu *m) {                         /* the title bar: FPS, and the pictures shown if fewer */
     char b[32];
     if (!m->fps) return;
@@ -1517,29 +1721,31 @@ static void menuSettings(const LinkMenu *m) {
     gear(GEAR_X, GEAR_Y, GOLD);
     rect(0, 18, LINK_W, 1, SEL);
     int slow = !m->n3ds || prefs.old3ds;                        /* FRAME SKIP only acts at the old 3DS's speed */
-    frame(6, 26, 308, 79, "SYSTEM");
-    text("BORDERS", 16, SYS_ROW(0) + 4, INK);
-    button(200, SYS_ROW(0), 108, 16, prefs.borders ? "ON" : "OFF", prefs.borders);
-    text(m->n3ds && prefs.old3ds ? "WIDE VIEW (NEW SPEED)" : "WIDE VIEW", 16, SYS_ROW(1) + 4, slow ? GREY : INK);
-    button(200, SYS_ROW(1), 108, 16, !m->n3ds ? "NEW 3DS ONLY" : prefs.narrow ? "OFF" : "ON", !slow && !prefs.narrow);
-    text("OLD 3DS SPEED", 16, SYS_ROW(2) + 4, m->n3ds ? INK : GREY);
-    button(200, SYS_ROW(2), 108, 16, !m->n3ds ? "NEW 3DS ONLY" : prefs.old3ds ? "ON" : "OFF", m->n3ds && prefs.old3ds);
-    text(slow ? "FRAME SKIP" : "FRAME SKIP (OLD SPEED)", 16, SYS_ROW(3) + 4, slow ? INK : GREY);
-    button(200, SYS_ROW(3), 108, 16, prefs.frameskip ? "ON" : "OFF", prefs.frameskip && slow);
-    frame(6, 109, 308, 96, listenAct >= 0 ? "PRESS ITS NEW BUTTON, TAP: CANCEL" : "BUTTONS: TAP ONE, PRESS A BUTTON");
+    frame(6, 26, 308, 66, "SYSTEM");
+    text("BORDERS", 16, SYS_ROW(0) + 3, INK);
+    button(200, SYS_ROW(0), 108, ROW_H, prefs.borders ? "ON" : "OFF", prefs.borders);
+    text(m->n3ds && prefs.old3ds ? "WIDE VIEW (NEW SPEED)" : "WIDE VIEW", 16, SYS_ROW(1) + 3, slow ? GREY : INK);
+    button(200, SYS_ROW(1), 108, ROW_H, !m->n3ds ? "NEW 3DS ONLY" : prefs.narrow ? "OFF" : "ON", !slow && !prefs.narrow);
+    text("OLD 3DS SPEED", 16, SYS_ROW(2) + 3, m->n3ds ? INK : GREY);
+    button(200, SYS_ROW(2), 108, ROW_H, !m->n3ds ? "NEW 3DS ONLY" : prefs.old3ds ? "ON" : "OFF", m->n3ds && prefs.old3ds);
+    text(slow ? "FRAME SKIP" : "FRAME SKIP (OLD SPEED)", 16, SYS_ROW(3) + 3, slow ? INK : GREY);
+    button(200, SYS_ROW(3), 108, ROW_H, prefs.frameskip ? "ON" : "OFF", prefs.frameskip && slow);
+    frame(6, 99, 308, 100, listenAct >= 0 ? "PRESS ITS NEW BUTTON, TAP: CANCEL" : "BUTTONS: TAP ONE, PRESS A BUTTON");
     for (int i = 0; i < ACT_N; i++) {
         int y = SET_ROW(i), lis = listenAct == i;
-        text(ACT_NAME[i], 16, y + 4, INK);
-        button(200, y, 108, 16, lis ? "PRESS ONE" : KEY3_NAME[link_key(i)], 1);
-        if (lis) { rect(200, y, 108, 1, GOLD); rect(200, y + 15, 108, 1, GOLD); }
+        text(ACT_NAME[i], 16, y + 3, INK);
+        button(200, y, 108, ROW_H, lis ? "PRESS ONE" : KEY3_NAME[link_key(i)], 1);
+        if (lis) { rect(200, y, 108, 1, GOLD); rect(200, y + ROW_H - 1, 108, 1, GOLD); }
     }
+    text("CIRCLE PAD (AS D-PAD)", 16, SET_ROW(ACT_N) + 3, INK);   /* 0.19 */
+    button(200, SET_ROW(ACT_N), 108, ROW_H, prefs.nocpad ? "OFF" : "ON", !prefs.nocpad);
     button(8, 208, 98, 18, "DEFAULTS", 1);
     button(214, 208, 98, 18, "BACK", 1);
     if (m->msGb) {                                              /* the timing: what a frame costs, against 16.7 ms */
         snprintf(b, sizeof b, "GB %d.%d TOP %d.%d LINK %d.%d MAX %d.%d MS", m->msGb / 10, m->msGb % 10, m->msTop / 10,
                  m->msTop % 10, m->msLink / 10, m->msLink % 10, m->msMax / 10, m->msMax % 10);
         textC(b, 160, 229, m->msGb + m->msTop + m->msLink > 167 ? GOLD : GREY);
-    } else textC("D-PAD MOVES  L+X/L+Y: SLOT 1", 160, 229, GREY);
+    } else textC(prefs.nocpad ? "D-PAD MOVES  L+X/L+Y: QUICK STATE" : "D-PAD/CIRCLE PAD MOVE  L+X/L+Y: QUICK", 160, 229, GREY);
 }
 int link_menu_listening(void) { return listenAct; }
 void link_menu_bind(int key3) {
@@ -1551,71 +1757,155 @@ void link_menu_bind(int key3) {
     prefs.keys[a] = (uint8_t)(key3 + 1);
     prefsDirty = 1;
 }
+/* SAVE STATES' BACK, and B there (it disarms too) */
+static void statesBack(void) { armSlot = -1; menuMsg[0] = 0; menuPage = MP_PAUSED; menuFocus = 1; }
 int link_menu_back(void) {
     if (listenAct >= 0) { listenAct = -1; return 1; }
-    if (menuPage) { menuPage = 0; return 1; }
+    if (menuPage == MP_STATES) { statesBack(); return 1; }
+    if (menuPage == MP_SETTINGS) { menuPage = MP_PAUSED; menuFocus = 2; return 1; }
     return 0;
 }
-void link_menu_draw(uint16_t *fb, const LinkMenu *m) {
-    char b[32];
-    F = fb; FW = LINK_W; FH = LINK_H;
-    rect(0, 0, LINK_W, LINK_H, BG);
-    memset(lastSig, 0xFF, sizeof lastSig);                      /* the page is drawn again after the menu */
-    if (menuPage) { menuSettings(m); return; }
+int link_menu_focus(void) { return menuFocus; }
+static int armedOn(const LinkMenu *m, int i, int k) { return armSlot == i && armAct == k && (int32_t)(armUntil - m->ms) > 0; }
+
+static const char *const PAUSE_ROW[4] = { "RESUME", "SAVE STATES", "SETTINGS", "QUIT" };
+static void menuPaused(const LinkMenu *m) {
     text("PAUSED", 6, 6, GOLD);
     fpsLine(m);
     gear(GEAR_X, GEAR_Y, GOLD);
     rect(0, 18, LINK_W, 1, SEL);
-    for (int i = 0; i < MENU_SLOTS; i++) {
-        int x = SLOT_X(i);
-        snprintf(b, sizeof b, "SLOT %d", i + 1);
-        frame(x, SLOT_Y, 96, 132, b);
-        int tx = x + 8, ty = SLOT_Y + 8;
-        rect(tx - 1, ty - 1, THUMB_W + 2, THUMB_H + 2, m->have[i] ? GOLD : SEL);
-        if (m->have[i] && m->thumb[i])
-            for (int j = 0; j < THUMB_H; j++) memcpy(fb + (ty + j) * LINK_W + tx, m->thumb[i] + j * THUMB_W, THUMB_W * 2);
-        else { rect(tx, ty, THUMB_W, THUMB_H, BG); textC(m->have[i] ? "SAVED" : "EMPTY", tx + THUMB_W / 2, ty + 32, GREY); }
-        char nm[24], ln[2][12] = { "", "" }; int n = 0;          /* the place on two lines of 11, split at a space */
-        snprintf(nm, sizeof nm, "%s", m->have[i] ? m->place[i] : "");
-        for (char *w = strtok(nm, " "); w && n < 2; w = strtok(NULL, " ")) {
-            if (ln[n][0] && strlen(ln[n]) + 1 + strlen(w) <= 11) { strcat(ln[n], " "); strcat(ln[n], w); continue; }
-            if (ln[n][0] && ++n == 2) break;
-            snprintf(ln[n], sizeof ln[n], "%.11s", w);
-        }
-        textC(ln[0], x + 48, SLOT_Y + 84, LGREY); textC(ln[1], x + 48, SLOT_Y + 94, LGREY);
-        button(x + 6, SLOT_Y + 106, 40, 18, "SAVE", 1);
-        button(x + 50, SLOT_Y + 106, 40, 18, "LOAD", m->have[i]);
+    for (int i = 0; i < 4; i++) {
+        button(60, PAUSE_Y(i), 200, 30, PAUSE_ROW[i], 1);
+        if (menuFocus == i) focusBox(60, PAUSE_Y(i), 200, 30);
     }
-    if (m->msg) textC(m->msg, 160, 168, GREEN);
-    button(8, 184, 98, 30, "RESUME", 1);
-    button(111, 184, 98, 30, "SETTINGS", 1);
-    button(214, 184, 98, 30, "QUIT", 1);
-    textC("B: RESUME   L+X/L+Y: SLOT 1", 160, 225, GREY);
+    textC("B: RESUME  L+X/L+Y: QUICK SAVE/LOAD", 160, 225, GREY);
+}
+static void slotCard(const LinkMenu *m, int i) {
+    char b[32];
+    const int x = CARD_X(i), y = CARD_Y(i), used = m->have[i];
+    snprintf(b, sizeof b, "SLOT %d", i + 1);
+    frame(x, y, CARD_W, CARD_H, b);
+    /* the picture in its own shape (53 x 48 for the Game Boy's 10:9, wider with WIDE VIEW), centred; an empty slot's frame
+       has the shape a save now would have */
+    int pw = used && m->thumb[i] ? m->thumbW[i] : m->shapeW > 0 && m->shapeW <= THUMB_WMAX ? m->shapeW : 53;
+    const int px = x + (CARD_W - pw) / 2, py = y + 6;
+    rect(px - 1, py - 1, pw + 2, THUMB_H + 2, used ? GOLD : SEL);
+    rect(px, py, pw, THUMB_H, BG);
+    if (used && m->thumb[i]) for (int j = 0; j < THUMB_H; j++) memcpy(F + (py + j) * FW + px, m->thumb[i] + j * pw, (size_t)pw * 2);
+    else if (used) figSmall(px + (pw - FIG_W / 3) / 2, py + 1, 96);
+    else textC("EMPTY", px + pw / 2, py + 20, GREY);
+    if (used && m->when[i]) { whenText(b, sizeof b, m->when[i], m->now); textC(b, x + CARD_W / 2, y + 56, LGREY); }
+    else if (!used) textC("EMPTY", x + CARD_W / 2, y + 56, GREY);   /* 0.27: the date line too, as the guide's card reads */
+    if (used && m->place[i][0]) { placeFit(b, sizeof b, m->place[i]); textC(b, x + CARD_W / 2, y + 65, LGREY); }
+    for (int k = 0; k < 2; k++) {
+        const int bx = x + CB_X(k), by = y + CB_Y;
+        if (armedOn(m, i, k)) {                                 /* armed: the warning colour (STATS' RESET has it too) */
+            rect(bx, by, CB_W, CB_H, RED);
+            rect(bx, by, CB_W, 1, GOLD); rect(bx, by + CB_H - 1, CB_W, 1, GOLD); rect(bx, by, 1, CB_H, GOLD); rect(bx + CB_W - 1, by, 1, CB_H, GOLD);
+            textC("SURE?", bx + CB_W / 2, by + (CB_H - 8) / 2, WHITE);
+        } else button(bx, by, CB_W, CB_H, k ? "LOAD" : "SAVE", k == 0 || used);
+        if (menuFocus == i * 2 + k) focusBox(bx, by, CB_W, CB_H);
+    }
+}
+static void menuStates(const LinkMenu *m) {
+    char b[40];
+    text("SAVE STATES", 6, 6, GOLD);
+    gear(GEAR_X, GEAR_Y, GOLD);
+    rect(0, 18, LINK_W, 1, SEL);
+    for (int i = 0; i < MENU_SLOTS; i++) slotCard(m, i);
+    button(4, 208, 64, 30, "BACK", 1);
+    /* the line under the cards: what a second press will do, else the last save's or failure's message */
+    if (armSlot >= 0 && armedOn(m, armSlot, armAct)) {
+        if (!armAct) { snprintf(b, sizeof b, "TAP AGAIN TO SAVE OVER SLOT %d.", armSlot + 1); text(b, 76, 219, WHITE); }
+        else {
+            snprintf(b, sizeof b, "TAP AGAIN TO LOAD SLOT %d.", armSlot + 1); text(b, 76, 213, WHITE);
+            text("PLAY SINCE THEN IS LOST.", 76, 225, WHITE);
+        }
+    } else if (menuMsg[0]) text(menuMsg, 76, 219, menuMsgCol);
+    else text("L+X/L+Y: QUICK SAVE/LOAD", 76, 219, GREY);
+}
+void link_menu_draw(uint16_t *fb, const LinkMenu *m) {
+    F = fb; FW = LINK_W; FH = LINK_H;
+    rect(0, 0, LINK_W, LINK_H, BG);
+    memset(lastSig, 0xFF, sizeof lastSig);                      /* the page is drawn again after the menu */
+    if (menuPage == MP_SETTINGS) menuSettings(m);
+    else if (menuPage == MP_STATES) menuStates(m);
+    else menuPaused(m);
+}
+static int pausedRow(int i) {
+    menuFocus = i;
+    if (i == 0) return MENU_RESUME;
+    if (i == 1) { menuPage = MP_STATES; menuFocus = 0; armSlot = -1; menuMsg[0] = 0; return MENU_REDRAW; }
+    if (i == 2) { menuPage = MP_SETTINGS; listenAct = -1; return MENU_REDRAW; }
+    return MENU_QUIT;
+}
+/* a press of slot i's SAVE (k 0) or LOAD (k 1), by a tap or A */
+static int pressSlot(const LinkMenu *m, int i, int k) {
+    menuFocus = i * 2 + k;
+    menuMsg[0] = 0;
+    if (k && !m->have[i]) { armSlot = -1; return MENU_REDRAW; }     /* LOAD on an empty slot: dim, nothing (but it disarms) */
+    if (!k && !m->have[i]) { armSlot = -1; return MENU_SAVE + i; }  /* SAVE on an empty slot: at once */
+    if (!armedOn(m, i, k)) { armSlot = i; armAct = k; armUntil = m->ms + 3000; return MENU_REDRAW; }
+    armSlot = -1;
+    return (k ? MENU_LOAD : MENU_SAVE) + i;
 }
 int link_menu_tap(int x, int y, const LinkMenu *m) {
     if (x >= GEAR_X - 8 && y < 20) return MENU_RESUME;
-    if (menuPage) {                                             /* SETTINGS */
+    if (menuPage == MP_SETTINGS) {
         if (listenAct >= 0) { listenAct = -1; return MENU_REDRAW; }   /* a tap cancels */
         if (y >= 26 && y < SYS_ROW(1) && x >= 196) return MENU_BORDERS;
         if (y >= SYS_ROW(1) && y < SYS_ROW(2) && x >= 196) return m->n3ds ? MENU_WIDE : MENU_NONE;
         if (y >= SYS_ROW(2) && y < SYS_ROW(3) && x >= 196) return m->n3ds ? MENU_OLD3DS : MENU_NONE;
-        if (y >= SYS_ROW(3) && y < 105 && x >= 196) return MENU_FRAMESKIP;
-        for (int i = 0; i < ACT_N; i++) if (y >= SET_ROW(i) && y < SET_ROW(i) + 17 && x >= 120) { listenAct = i; return MENU_REDRAW; }
+        if (y >= SYS_ROW(3) && y < 92 && x >= 196) return MENU_FRAMESKIP;
+        for (int i = 0; i < ACT_N; i++) if (y >= SET_ROW(i) && y < SET_ROW(i) + 15 && x >= 120) { listenAct = i; return MENU_REDRAW; }
+        if (y >= SET_ROW(ACT_N) && y < SET_ROW(ACT_N) + 15 && x >= 120) return MENU_CPAD;
         if (y >= 206 && y < 228) {
-            if (x < 109) { memset(prefs.keys, 0, sizeof prefs.keys); prefsDirty = 1; return MENU_REDRAW; }
-            if (x >= 212) { menuPage = 0; return MENU_REDRAW; }
+            if (x < 109) { memset(prefs.keys, 0, sizeof prefs.keys); prefs.nocpad = 0; prefsDirty = 1; return MENU_REDRAW; }
+            if (x >= 212) { menuPage = MP_PAUSED; menuFocus = 2; return MENU_REDRAW; }
         }
         return MENU_NONE;
     }
-    if (y >= 184 && y < 214) {
-        if (x >= 109 && x < 212) { menuPage = 1; listenAct = -1; return MENU_REDRAW; }
-        return x < 109 ? MENU_RESUME : MENU_QUIT;
-    }
-    if (y >= SLOT_Y + 104 && y < SLOT_Y + 126)
-        for (int i = 0; i < MENU_SLOTS; i++) {
-            int sx = SLOT_X(i);
-            if (x >= sx + 6 && x < sx + 46) return MENU_SAVE + i;
-            if (x >= sx + 50 && x < sx + 90 && m->have[i]) return MENU_LOAD + i;
+    if (menuPage == MP_STATES) {
+        if (x < 70 && y >= 206) { statesBack(); return MENU_REDRAW; }   /* BACK */
+        for (int i = 0; i < MENU_SLOTS; i++) for (int k = 0; k < 2; k++) {
+            const int bx = CARD_X(i) + CB_X(k), by = CARD_Y(i) + CB_Y;
+            if (x >= bx - 2 && x < bx + CB_W + 2 && y >= by - 2 && y < by + CB_H + 2) return pressSlot(m, i, k);
         }
+        return MENU_NONE;
+    }
+    if (x >= 60 && x < 260) for (int i = 0; i < 4; i++) if (y >= PAUSE_Y(i) && y < PAUSE_Y(i) + 30) return pausedRow(i);
     return MENU_NONE;
+}
+int link_menu_key(int key, const LinkMenu *m) {
+    if (menuPage == MP_PAUSED) {
+        if (menuFocus < 0 || menuFocus > 3) menuFocus = 0;
+        if (key == MKEY_A) return pausedRow(menuFocus);
+        if (key == MKEY_UP && menuFocus > 0) menuFocus--;
+        else if (key == MKEY_DOWN && menuFocus < 3) menuFocus++;
+        else return MENU_NONE;
+        return MENU_REDRAW;
+    }
+    if (menuPage == MP_STATES) {                                /* the eight buttons as 4 across, 2 down */
+        if (menuFocus < 0 || menuFocus > 7) menuFocus = 0;
+        const int i = menuFocus / 2, k = menuFocus & 1;
+        if (key == MKEY_A) return pressSlot(m, i, k);
+        int col = (i & 1) * 2 + k, row = i >> 1;
+        if (key == MKEY_LEFT) col--; else if (key == MKEY_RIGHT) col++; else if (key == MKEY_UP) row--; else if (key == MKEY_DOWN) row++;
+        if (col < 0 || col > 3 || row < 0 || row > 1) return MENU_NONE;
+        menuFocus = (row * 2 + col / 2) * 2 + (col & 1);
+        return MENU_REDRAW;
+    }
+    return MENU_NONE;                                           /* SETTINGS: by tap, as before */
+}
+int link_menu_poll(const LinkMenu *m) {
+    if (armSlot >= 0 && !armedOn(m, armSlot, armAct)) { armSlot = -1; return MENU_REDRAW; }   /* 3 s without a press */
+    return MENU_NONE;
+}
+void link_menu_done(int act, int ok) {
+    const int load = act >= MENU_LOAD, n = act - (load ? MENU_LOAD : MENU_SAVE) + 1;
+    char b[32];
+    if (load && ok) { snprintf(b, sizeof b, "LOADED SLOT %d", n); link_note(b); menuMsg[0] = 0; menuReset(MP_PAUSED); return; }
+    if (ok) snprintf(menuMsg, sizeof menuMsg, "SAVED TO SLOT %d", n);
+    else snprintf(menuMsg, sizeof menuMsg, "%s", load ? "LOAD FAILED" : "SAVE FAILED");
+    menuMsgCol = ok ? GREEN : RED;
 }

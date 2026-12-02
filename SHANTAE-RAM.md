@@ -20,7 +20,9 @@ bank 3 mapped at $D000 during play).
 | $CA84 | 1 | Equipped item (0-11, inventory order) | Verified |
 | $CA8A | 1 | Baby Warp Squids carried | Verified |
 | $CA8B | 1 | Fireflies collected | Verified |
+| $CA9D | 1 | Rottytops' story step, 0-6 (scripts in banks 0B, 20, 26 write it with op $94). 6 comes at the end of her talk after the Simmer Stone; only then does the Zombie Caravan move (see "Zombie Caravan") | Verified (the move needs 6); likely (the talk, from the text the script shows) |
 | $CAA0-$CAB3 | 20 | Warp squid mothers, 5 x 4 (debug fills 00 01 02 03) | Likely |
+| $CAB9 | 1 | Zombie Caravan's spot, 1-4 (new game: 4, Ghost Forest / Archer Forest). See "Zombie Caravan" | Verified |
 | $CABA | 1 | Fighter's Gear: Cuff (shop "cuff 500") | Likely (shop table) |
 | $CABB | 1 | Fighter's Gear: Sash ("sash 400") | Likely (shop table) |
 | $CABC | 1 | Fighter's Gear: Boot ("boot 300") | Likely (shop table) |
@@ -53,7 +55,8 @@ Healing and the warps (Warp 1 from 14: flash, then the town; $CBFD stays the sam
 | $C37A/$C37B/$C37C | 1 each | Stopwatch: frames (counts down from 60), seconds, minutes (bank 1 $426B) | Verified |
 | $C39D | 1 | Game state: 2 = playing, 5 = dialogue, 0 = title / file select / menus, 1 = intro | Verified |
 | $C389 | 1 | Debug teleport menu index | Verified |
-| $C3E9 | 2 | Time of day: +4 per frame, wraps every 16384 frames (4:34). High byte >= $80 = night (the firefly handler, bank $11 $733A, tests bit 7 of $C3EA) | Verified |
+| $C3E9 | 2 | Time of day: +4 per frame, wraps every 16384 frames (4:34). High byte >= $80 = night (the firefly handler, bank $11 $733A, tests bit 7 of $C3EA). The tick is 01:6039, far-called from 00:0878; it stops while $C3D5 is set (scripted scenes) | Verified |
+| $C3FD | 1 | Zombie Caravan move pending: 1 from nightfall (01:6062; $C3FC is set at every day/night change), cleared by the move (12:425D) and by loading a game (0A:4465 / 4670 / 474A) | Verified |
 | $CA00 | 1 | Screen column of the camera in the current area | Verified |
 | $CB18 | 1 | ROM bank of the current map data | Likely |
 | $CB43 | 2 | Shantae X (pixels) | Verified |
@@ -233,7 +236,7 @@ The map draws these with collected / not collected from the flags above.
 | Rain Storm River | 21:57c4 | 9F:4000, 258,136 | |
 | Snail Wasteland | 23:477d | B1:4E00, 256,1280 | caves 8, 11 |
 | Zombie Swamp | 0b:6333 | 85:6700, 256,256 | door: Cackle Mound |
-| Ghost Forest | 19:4509 | 66:4000, 1280,2816 | cave 8; at night the Zombie Caravan Gates (18:51a1, 2096,8) sit between it and Archer Forest |
+| Ghost Forest | 19:4509 | 66:4000, 1280,2816 | cave 8; at night the Zombie Caravan Gates (18:51a1, 2096,8) sit between it and Archer Forest until the caravan starts moving (see "Zombie Caravan") |
 | Archer Forest | 19:4521 | 66:4000, 1280,5120 | cave 9 (dead end) |
 | Mount Pointy | 11:405b | A3:6300, 1024,256 | door: Twinkle Palace |
 | Eagle Wasteland | 23:4795 | B1:4E00, 2304,2304 | lower exit: Bandit Town Gates (18:571a, 2608,8) |
@@ -265,6 +268,38 @@ rest use the Shantae Wiki's names, matched by the links and each area's look.
 | 9 | 11:5dcd | Archer Forest | — |
 | 11 | 11:5de5 | Hidden Waterfall | Snail Wasteland |
 | 12 | 11:5dfd | forest side area (19:44f1) | Goblin Forest |
+
+## Zombie Caravan (Nov 23)
+
+At night the caravan's gates (room 18:51a1, region 59:7300 at 2096,8) take the place of one area edge. **$CAB9** says which:
+
+| $CAB9 | Between (left, right) | The two exits that check it (where each jumps to the gates) |
+|---|---|---|
+| 1 | Mens Desert, Naga Wasteland | Mens Desert right 15:43C7, Naga Wasteland left 23:46E4 |
+| 2 | Eagle Wasteland, Mud Bog | Eagle Wasteland right 23:4740, Mud Bog left 21:64B6 |
+| 3 | Rain Storm River, Snail Wasteland | Rain Storm River right 21:5B37, Snail Wasteland left 23:470D |
+| 4 | Ghost Forest, Archer Forest (new game, 04:4886) | Ghost Forest right 19:446E, Archer Forest left 19:4491 |
+
+- Each of the 8 exits does `ld a,spot` + far call 12:427C, which returns E = 0 (go to the gates) when spot = [$CAB9] and it's
+  night ($C3EA bit 7). Otherwise the exit makes its usual scene jump. By day all 8 are ordinary edges.
+- 12:427C first calls 12:425D: if [$CA9D] = 6 and [$C3FD] ≠ 0, it clears $C3FD and picks a new spot: `call $0B13`
+  (random) and 3, plus 1, picked again while it equals the old spot.
+- So the caravan moves at most once per nightfall, at the next walk through any of the 8 exits (day or night). Until then
+  $CAB9 still holds the old spot, and nothing in RAM says where it will go, only that it won't stay. Before $CA9D reaches
+  6 (the end of Rottytops' talk after the Simmer Stone) it never moves.
+- The gates' entries (18:50CA-5177) set the arrival side $CB71, $CC20 = spot and $CAB9 = spot. The gates' left and right
+  edges lead back to the spot's two areas.
+- 18:50A0 (map id $1D through the 0A:4919 dispatcher, and a far call from 0E:458A) runs the 12:425D check, sets the
+  clock to nightfall ($8000) and puts Shantae in the middle of the gates ($CB71 = 2). 18:50A6 (jumped to from 18:699E)
+  does the same without the check. Not played; from the code.
+- Played in the driver (debug game, $CA9D = 0): every one of the 8 exits at night with $CAB9 = its spot led to the gates;
+  with another spot, or by day, to the usual area. The gates' edges led to the spot's two areas, for all four spots. With
+  $CA9D = 6 and $C3FD = 1, Ghost Forest's right edge rolled 3, 2, 1, 1, 1, 2, 3, 2 from 8 frame offsets (never 4),
+  cleared $C3FD and led to Archer Forest. With $C3FD = 0, or $CA9D = 5, nothing was rolled. Nightfall wrote
+  $C3FD = 1 once, from 01:6062 (exits walked as tools/re/bfs.py does: teleport next to the type 106 object, hold the
+  direction).
+- The Link page shows it from Shantae Link 0.15 (world.js `W.caravan`): tonight's spot when $CA9D < 6, or at night
+  with $C3FD = 0; otherwise the three spots it can move to. tests/caravantest.py.
 
 ## Labyrinths (0.7)
 
@@ -434,8 +469,17 @@ drawn. Found while building it:
 | Script interpreter | 00:1342: opcode = [PC], handler from the table at $0632 + 2*op. Op $32 (00:1A46) = far native call (lo, hi, bank); ops at 00:1726 / 00:174D = loop start / loop end (counters at +6) |
 | Node alloc / free | 01:4DFA.. initialises a node (+0 = $80, +$16/17, ...); 00:12EE.. frees one (+0 = $FF) |
 | 06:7265 | spawns the small "hurt" burst (script 06:72DA); Shantae's own script calls it (04:55A7) when she is hit — not an enemy-defeat event |
-| Risky's ship fight (map $03) | Tinker ship = node 5 ($D276, script bank $1A, PC 1A:53xx), HP at +$64 = $D2DA (10 by day); Risky = node 2 ($D0FC, bank $1A, 1A:4Dxx), HP at +$63 = $D15F (64) |
-| Golem | $D64C (TASVideos) = node 12 +$64; not checked in the driver |
+| Boss slots | which of the 32 slots a boss is in differs (the Tinkertank's scene puts Shantae in node 1), so find a boss by its script: bank and PC window below. **The map id ($CBFD) can't be used**: only warps and save reloads write it (0A:46EB, 0A:4E05), a scene the game enters itself leaves it alone (it stays $39 all through Risky's fight) |
+| Tinker ship (opening, 1A:4000, warp $03) | node with script bank $1A, PC 1A:53AE-551B (bullets and bombs: 514F-5185, 568F-57BE), HP 8-bit at +$64: 10 (`5A 64 0A`, 1A:539F), 1 off a hit (`64 64 FF`, 1A:53E1), beaten at 0. Hits only land while it can be hurt (its +$62 timer). Risky (1A:4Dxx) can't be hit and goes when [$C042] is set; her +$63 = 64, which 0.20 took for health, is a screen fade (`64 63 fe` with `60 63 d6 c3`) |
+| Giant eye (Dribble Fountain, warp $23) | node with bank $1B, PC 4FEC-56AE (others in the scene from 575B up), health in the scene's bytes $C021/$C022 (16-bit): 8 (1B:40C3), 2 off a whip hit, beaten below 0 (5 hits) |
+| Golem (Golem Mine, warp $37) | its face: node with bank $25, PC 25:5591-55CA (its hand next to it: 546A-5573), HP 16-bit at +$64: 39 (`6A 64 27 00`, 25:5580; TASVideos' $364C = $D64C in slot 12), 2 off a hit (25:562E), beaten below 0 (20 hits) |
+| Horned knight (Cackle Mound) | scene 25:609A (room header 25:60BF, arena 8F:5E00 at 344,320), reached only by the jump 22:439B: no map id, no warp (the test patches a copy of the ROM: `0A:4C05` far call 25:4000 -> 25:609A, then warp $37). Node with bank $25, PC 25:66D4-7298 (hook 25:679E), HP 16-bit at +$64: 29 (`6A 64 1D 00`, 25:6613), 1 off a whip hit (`70 64 FF FF`, 25:7221), 6 off a second kind (25:7208, by what isn't known), beaten below 0 (30 hits). +$63 is its own frame counter, not health |
+| Dragon Rider (Twinkle Palace, warp $3B; the mask on the pillar, named by the user) | node with bank $27, PC 27:6DCB-76F7, HP 16-bit at +$6D: 11 (`6A 6D 0B 00`, 27:6D46), 1 off a whip hit (27:764F), beaten below 0 (12 hits). It must be stomped three times first (00:38BE contact and the second hit test 00:39FE; +$6C counts the stomps, script 27:74F7), then it lies still for 420 frames (timer +$61/$62, hook 27:7605, +$6F counts the whip hits) and the whip works |
+| Tinkertank ("SHIP INTERIOR", 1B:64C5, warp $39, region 59:7300 at 168,304, 528 x 592) | entered from Risky's Island (16:6680). Manager node 1B:6CBA for the whole fight. Four cogs (hook 1B:6EA2 / 6EAA, HP 16-bit at +$63: 9), each with a stone (the user's word; hook 1B:7464, 9) and a flag: $C015 upper left (329,646), $C016 upper right (674,649), $C017 lower left (329,834), $C018 lower right (674,834): 0 whole, 1 cog broken, 2 stone broken, 3 done (bit 7 set while the part's animation runs). All four at 3: the shutter opens and the core (496,688; hook 1B:71B9 shut, 71E8 open) takes hits: HP 16-bit at +$63: 39 (`6A 63 27 00`, 1B:70F7), beaten below 0 (hook 72F7), then far call 17:4011, Risky's fight. Parts take the damage word [$CBA7/8] (the whip writes -2, copied to $CBC0). Parts off the screen unload and start again at full health |
+| Risky Boots (Risky's Hideout, 17:4000, warp $3D; the last boss) | node with bank $17, PC 17:4FFA-6EC7 (an object of the fight: 6605-660B, 6FAA-6FCE), +$6A counts hits taken: 25 end it. After the talk 17:4B2A jumps to 17:72B5 ($3E), the flight out of the hideout: no boss there, it ends in 17:7B88 / 15:7E16 (the ending, below) |
+| Hit tests | 00:39A3 (bank 4 $5B17), z = hit: needs [$CBA3] (attack active, one frame of a swing) and compares the attack rect [$CBA9..$CBB0] (left, top, right, bottom words) with the node's hurt box (words at +$4F xMin, +$51 width, +$53 yMin, +$55 height, added to +$34/+$37); on a hit [$CBA4] = 2 and [$CBA7/8] is copied to [$CBC0/1]. 00:38BE (01:7885): Shantae's body touches the node. 00:39FE (0D:65A8): attack from above, rect [$CC0A..$CC11], cleared every frame at 0D:6658; a hit bounces her ([$CA13/14] node +$44 = -4). 00:39CA (04:5C6B): another attack kind (not looked into). Each boss's hook (+$19 bank, +$1A `jp`) calls them and puts the node on its hurt script |
+| Finding a boss's health | force hits: before one frame out of about 24 set $CBA3 = 1, $CBA7/8 = FE FF, $CBA9-$CBAC = 0, $CBAD-$CBB0 = FF 7F FF 7F (then $CBA3 = 0), keep $CA80 up, and look for what only falls. Hits every frame fill all 32 slots with sparks and the game runs into RST $38 (RAM reads 39 everywhere). `6A off lo hi` in the script sets a 16-bit start value, `70 off lo hi` adds, `72 off lo hi` tests it |
+| Not a boss | $22 ARENA is a dice game; $3E is the flight; no boss in the caves, the ship's other scenes or the gecko match was looked for |
 | Night | enemies have double health at night (reviews); fireflies only at night; Zombie Caravan only at night |
 
 ### Monsters (0.21)
@@ -583,6 +627,7 @@ Object sprites are stored uncompressed in the ROM. Draw routine 00:1DA3/1DAD, OA
 | Palettes | Area OBJ palettes = $C400 after a day warp (palettes 4-5 change per area, 0-3 and 6-7 are the same everywhere) | Verified for 17 areas |
 | Names fixed | 131 is a rock block (BG-drawn), **132 = Giant Snail**, **135 = Praying Mantis**; 124 is a block, **126 = Snake** (head out of the water); **115 = Archer** (with bow), 123 = a totem; 37/59/87 are pots, 15 = pickups; Cackle Mound enemies are **73, 74, 75**; Golem Mine enemies 48, 52, 55; 147 rises out of the Mud Bog. 112 is a "?" statue, not the Bat; the old "bat" is 109 (named IMP by the user) | Looked at |
 | Full sweep | livesweep over every map id $00-$43, by day and by night (poke $C3EA = $80): no enemy is day-only or night-only (only the fireflies, 104). New enemies: 109, 140, 142 (Mens Desert), 192, 204 (Twinkle Palace), 172/215 Tinkerbats, 208, 209, 211/212, 220 (Risky's Island) | Verified |
+| Dribble Fountain (0.46) | Its warp lands in the opening talk, so the sweeps never saw its labyrinth. Its object lists (map 50:4A, grid 4A bank 4D) place types 9-42. Enemies, by the drop call their scripts make (`05 lo hi 0E` then `41 0C`, as every swept enemy's: 0E:50B3/50BF elsewhere, 0E:5717 / 5723 here): 26 eye bubble (55:51DD), 27 merman (55:78FD), 28 water spirit, a puddle that rises (57:665D; placed once), 29 sea urchin (63:6E79). No drop call: 20 (red crawler, 54:611C), 25 (small cyan critter, 55:6095). The rest: flames 10, skull platforms 11, fireballs 14, drops/pickups 16, pot pieces 17, platforms 21, the key 22, water drops 23, the talk's Risky 31, Shantae 33 and Mimic 39 | From the ROM; not seen live |
 | Final list | 46 entries in tools/re/beast_rom.py BEASTS (names from the user, "Bestiary final.png" in Renders); dropped as not enemies: 199, 213, 214, 178 | User-checked names |
 
 ## RetroArch (Shantae Link 0.1)

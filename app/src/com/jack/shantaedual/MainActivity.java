@@ -13,6 +13,7 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -49,7 +50,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.zip.CRC32;
 
 public class MainActivity extends Activity {
-    static final String VERSION = "0.45";
+    static final String VERSION = "0.60";
     static final String ALPHA = "0.1-alpha";   // the recomp build's own number (tools/build_recomp_apk.sh)
     static String version() { return Native.backend() == 1 ? ALPHA : VERSION; }
     static final int PICK_ROM = 1;
@@ -114,6 +115,7 @@ public class MainActivity extends Activity {
         game.host = this;
         game.setFocusable(true);
         game.setFocusableInTouchMode(true);
+        noFocusFrame(game);
         pad = new TouchPadView(this);
         pad.gfx = gfx;
         pad.listener = new TouchPadView.Listener() { public void onMenu() { openMenu(); } };
@@ -124,6 +126,7 @@ public class MainActivity extends Activity {
         gamePane.addView(menu, new FrameLayout.LayoutParams(-1, -1));
         linkPane.addView(link, new FrameLayout.LayoutParams(-1, -1));
         panelArrow = new PanelArrow(this);
+        noFocusFrame(panelArrow);
         panelArrow.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setPanel(!panelOpen, true); } });
         root.addView(gamePane);
         root.addView(linkPane);
@@ -146,6 +149,12 @@ public class MainActivity extends Activity {
         else ensureAssets();
     }
 
+    /** Android frames the view that gets key focus while it isn't in touch mode (this theme: a thin green line), and the frame stays until the
+     *  focus moves on. The game keeps the focus for good, so the line stayed round the whole screen until the app was restarted. */
+    private static void noFocusFrame(View v) {
+        if (Build.VERSION.SDK_INT >= 26) v.setDefaultFocusHighlightEnabled(false);
+    }
+
     private WebView web(String url, Object bridge, String name) {
         WebView w = new WebView(this);
         WebSettings s = w.getSettings();
@@ -159,6 +168,7 @@ public class MainActivity extends Activity {
         w.setVerticalScrollBarEnabled(false);
         w.setFocusable(false);                    // controller focus lock: taps never move key focus here
         w.setFocusableInTouchMode(false);
+        noFocusFrame(w);
         w.setHorizontalScrollBarEnabled(false);
         w.addJavascriptInterface(bridge, name);
         w.loadUrl(url);
@@ -296,16 +306,23 @@ public class MainActivity extends Activity {
         ensureAssets();                                  // after a GBA mode / colour change made while playing
     }
 
-    /** Runs on the emulation thread. */
+    /** Runs on the emulation thread. The picture is the game's last frame (never the menu or the Link page: those aren't in
+     *  the core's picture), written beside the state under the same name. 0.60 (Dual Playbook 12-save-states.md): if none can
+     *  be made the save still stands and an old picture goes, so the card shows the dimmed logo instead of another moment. */
     boolean saveSlot(String name) {
         int r = Native.stateSave(new File(stateDir, name + ".st").getAbsolutePath());
         Bitmap f = emu.lastFrame();
-        if (r == 0 && f != null) {
-            try {
-                FileOutputStream o = new FileOutputStream(new File(stateDir, name + ".png"));
-                f.compress(Bitmap.CompressFormat.PNG, 100, o);
-                o.close();
-            } catch (Exception ignored) {}
+        File png = new File(stateDir, name + ".png");
+        if (r == 0) {
+            boolean wrote = false;
+            if (f != null) {
+                try {
+                    FileOutputStream o = new FileOutputStream(png);
+                    wrote = f.compress(Bitmap.CompressFormat.PNG, 100, o);
+                    o.close();
+                } catch (Exception ignored) {}
+            }
+            if (!wrote) png.delete();
         }
         return r == 0;
     }
@@ -667,6 +684,7 @@ public class MainActivity extends Activity {
                 s.put("side", prefs.getBoolean("side", false));
                 s.put("useExternal", prefs.getBoolean("useExternal", true));
                 s.put("layout", prefs.getString("layout", "second"));
+                s.put("linkButtons", prefs.getInt("linkButtons", 100));
                 s.put("skipLauncher", prefs.getBoolean("skipLauncher", false));
                 s.put("audio", prefs.getBoolean("audio", true));
                 s.put("overclock", prefs.getBoolean("overclock", true));
@@ -712,6 +730,8 @@ public class MainActivity extends Activity {
             emu.call(new Runnable() { public void run() { ok[0] = saveSlot("slot" + slot); } }, 3000);
             return ok[0];
         }
+        /** SAVE STATES' second tap on LOAD (0.60): the menu closes and the game says LOADED SLOT n. From the launcher it starts
+         *  the game from that slot. */
         @JavascriptInterface public boolean load(final int slot) {
             final File f = new File(stateDir, "slot" + slot + ".st");
             if (!f.exists()) return false;
@@ -719,12 +739,15 @@ public class MainActivity extends Activity {
             if (!started) {
                 ui.post(new Runnable() { public void run() {
                     startGame(false);
-                    emu.call(new Runnable() { public void run() { Native.stateLoad(f.getAbsolutePath()); } }, 3000);
+                    emu.call(new Runnable() { public void run() {
+                        final boolean done = Native.stateLoad(f.getAbsolutePath()) == 0;
+                        ui.post(new Runnable() { public void run() { game.showOsd(done ? "LOADED SLOT " + slot : "LOAD FAILED"); } });
+                    } }, 3000);
                 } });
                 return true;
             }
             emu.call(new Runnable() { public void run() { ok[0] = Native.stateLoad(f.getAbsolutePath()) == 0; } }, 3000);
-            if (ok[0]) ui.post(new Runnable() { public void run() { closeMenu(); } });
+            if (ok[0]) ui.post(new Runnable() { public void run() { closeMenu(); game.showOsd("LOADED SLOT " + slot); } });
             return ok[0];
         }
         @JavascriptInterface public String thumb(int slot) { return slotThumb(slot); }
@@ -734,7 +757,7 @@ public class MainActivity extends Activity {
             ui.post(new Runnable() { public void run() {
                 SharedPreferences.Editor ed = prefs.edit();
                 if (v.equals("true") || v.equals("false")) ed.putBoolean(k, v.equals("true"));
-                else if (k.equals("padOpacity") || k.equals("gap")) ed.putInt(k, Integer.parseInt(v));
+                else if (k.equals("padOpacity") || k.equals("gap") || k.equals("linkButtons")) ed.putInt(k, Integer.parseInt(v));
                 else ed.putString(k, v);
                 ed.apply();
                 if (k.equals("color") || k.equals("gbaMode") || k.equals("allSprites") || k.startsWith("rc_")) applyCoreOptions();
@@ -743,6 +766,7 @@ public class MainActivity extends Activity {
                 if (k.equals("touch")) usingPad = false;
                 if (k.equals("useExternal") || k.equals("layout")) updatePresentation();
                 if (k.equals("layout")) setPanel(false, false);
+                if (k.equals("linkButtons")) link.evaluateJavascript("window.onLayout && onLayout()", null);   // the page lays itself out again
                 applySettings();
                 setHud();
             } });
@@ -791,6 +815,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean overlay() { return linkOverlay; }
         /** SINGLE SCREEN: the page is in the slide-in panel. */
         @JavascriptInterface public boolean panelOn() { return singleScreen(); }
+        /** SCREENS > LINK BUTTONS (0.48): the page's tabs, gear, dance rows and small buttons at 100, 150 or 200%. */
+        @JavascriptInterface public int buttons() { return prefs.getInt("linkButtons", 100); }
         @JavascriptInterface public void panel(final boolean open) {
             ui.post(new Runnable() { public void run() { setPanel(open, true); } });
         }
@@ -826,6 +852,7 @@ public class MainActivity extends Activity {
             if (!started || !f.exists()) return false;
             final boolean[] ok = { false };
             emu.call(new Runnable() { public void run() { ok[0] = Native.stateLoad(f.getAbsolutePath()) == 0; } }, 3000);
+            if (ok[0]) ui.post(new Runnable() { public void run() { game.showOsd("LOADED SLOT " + n); } });   // 0.60: on the game too
             return ok[0];
         }
         /** Video snapshot (VRAM, palettes, OAM, LCD registers), refreshed 6 times a second while playing. */
@@ -876,6 +903,7 @@ public class MainActivity extends Activity {
         /** Scripted input from the Link page (tap-to-dance): pairs of {bits, frames}. */
         private final ConcurrentLinkedQueue<int[]> inputQ = new ConcurrentLinkedQueue<int[]>();
         private int[] inputCur;
+        private final DanceBeat beat = new DanceBeat();          // the beat the player's own Select started (0.54)
         private boolean comboHeld, selHeld;
         private long frame;
         private int lastArea = -1, themeSamples;
@@ -895,13 +923,30 @@ public class MainActivity extends Activity {
 
         void quit() { quit = true; setPaused(true); }
 
+        /** A dance from the page. Queued on this thread between frames, so DanceBeat can join a beat the player's own Select started
+         *  on the right frame; one at a time, as on the 3DS. */
         void queueInput(String seq) {
+            final List<int[]> steps = new ArrayList<int[]>();
             for (String part : seq.split(",")) {
                 String[] kv = part.trim().split(":");
                 if (kv.length != 2) continue;
-                try { inputQ.add(new int[] { Integer.parseInt(kv[0]), Math.max(1, Math.min(600, Integer.parseInt(kv[1]))) }); }
+                try { steps.add(new int[] { Integer.parseInt(kv[0]), Math.max(1, Math.min(600, Integer.parseInt(kv[1]))) }); }
                 catch (NumberFormatException ignored) {}
             }
+            if (steps.isEmpty()) return;
+            call(new Runnable() { public void run() {
+                if ((inputCur != null && inputCur[1] > 0) || !inputQ.isEmpty()) return;     // a dance still playing
+                inputQ.addAll(beat.join(steps, frame, beat.on() ? cel() : 0));
+            } }, 0);
+        }
+
+        /** Node 0's cel bank: Shantae's pose (42 and 43 dancing). */
+        private int cel() {
+            try { return Integer.parseInt(Native.mem("w3:D02E:1"), 16); } catch (NumberFormatException e) { return 0; }
+        }
+
+        private long where() {
+            return DanceBeat.where(Native.peek(Gb.MAP), Native.peek(0xCB43) | Native.peek(0xCB44) << 8, Native.peek(0xCB45) | Native.peek(0xCB46) << 8);
         }
 
         private int scripted() {
@@ -939,13 +984,13 @@ public class MainActivity extends Activity {
             if (!paused) audio.play();
         }
 
-        /** The picture just run, for a save slot's thumbnail. On the emulation thread. */
+        /** The picture just run, for a save slot's thumbnail. On the emulation thread. 0.60: the whole frame in the game's own
+         *  shape, 16:9 with WIDE VIEW on (the cards fit it without cropping); 0.37-0.59 kept only its 160x144 middle. */
         Bitmap lastFrame() {
             if (fw == 0) return null;
             Bitmap b = Bitmap.createBitmap(fw, fh, Bitmap.Config.RGB_565);
             px.clear(); px.limit(fw * fh * 2); b.copyPixelsFromBuffer(px); px.clear();
-            // Thumbnails have the original's shape in the menus: a wider picture (WIDE VIEW) gives its middle
-            return fw > 160 || fh > 144 ? Bitmap.createBitmap(b, (fw - 160) / 2, (fh - 144) / 2, 160, 144) : b;
+            return b;
         }
 
         /*
@@ -1012,7 +1057,8 @@ public class MainActivity extends Activity {
                     int held = keyBits | axisBits | pad.bits;
                     // SELECT alone starts a dance in play: the Link screen pops its dance list up (0.15)
                     boolean sel = (held & Gb.SELECT) != 0 && (held & Gb.START) == 0;
-                    if (sel && !selHeld && Native.peek(Gb.GAME_STATE) == 2) evalLink("window.onSelect&&onSelect()");
+                    boolean selPress = sel && !selHeld && Native.peek(Gb.GAME_STATE) == 2;
+                    if (selPress) evalLink("window.onSelect&&onSelect()");
                     selHeld = sel;
                     // SELECT+START opens the pause menu (the game itself has no use for the pair)
                     if ((held & (Gb.SELECT | Gb.START)) == (Gb.SELECT | Gb.START)) {
@@ -1020,6 +1066,8 @@ public class MainActivity extends Activity {
                         held &= ~(Gb.SELECT | Gb.START);
                     } else if ((held & (Gb.SELECT | Gb.START)) == 0) comboHeld = false;
                     if (comboHeld) held &= ~(Gb.SELECT | Gb.START);
+                    if (beat.on()) beat.check(held | turbo, where());     // she moved or pressed something: the beat is over
+                    if (selPress && !comboHeld) beat.select(frame, where(), cel());
                     int rr = Native.runFrame(held | turbo | scripted(), px);
                     if (codeHearts || codeGems) applyCodes();
                     if (rr != 0) r = rr;

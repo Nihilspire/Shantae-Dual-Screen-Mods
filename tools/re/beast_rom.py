@@ -34,7 +34,11 @@ BEASTS = [   # names checked by the user against "Bestiary check 2.png" (after 0
     ('BOB', [204], 0x3A, 'DC:7BD9', 1),
     ('FLYING TINKERBAT', [211, 212], 0x3C, 'E0:48D6', 1), ('STEAM TINKERBAT', [208], 0x3C, 'E0:4219', 1),
     ('TINKER STACK', [209], 0x3C, 'E0:50D2', 1), ('TINKERBAT', [172, 215], 0x05, '7D:4DC8', 1),
-    ('RISKY BOOTS', [220], 0x3C, '5F:6BFB', 1)]
+    ('RISKY BOOTS', [220], 0x3C, '5F:6BFB', 1),
+    # Dribble Fountain (0.46): never swept (its warp lands in the opening talk); from the labyrinth's object lists, and enemies
+    # because their scripts call the drop routine at 0E:5717 / 0E:5723. Names confirmed by the user (Nov 9).
+    ('EYE BUBBLE', [26], 0x01, '55:51DD', 1), ('MERMAN', [27], 0x01, '55:78FD', 1),
+    ('WATER SPIRIT', [28], 0x01, '57:665D', 1), ('SEA URCHIN', [29], 0x01, '63:6E79', 1)]
 
 # warp ids (SHANTAE-RAM.md "Dev room warp"); a warp lands in a region that can hold several places
 AREAS = {0x02: 'SCARECROW FIELD', 0x06: 'SPIDERWOOD FOREST', 0x07: 'GOLEM MINE', 0x09: 'WATERFALL LAKE',

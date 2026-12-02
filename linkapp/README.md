@@ -1,5 +1,71 @@
-# Shantae Link 0.12 (RetroArch)
+# Shantae Link 0.20 (RetroArch)
 
+0.20: Shantae Dual 0.59's page: the fixes from the Nov 30 smoke test (`Renders\Link smoke test 2026-11-30` in the Shantae
+folder). In a boss fight the small bars on the other tabs sit in a strip at the bottom instead of over the page; the
+signposts' west and east names share their row; the map title drops "DUSK IN" / "DAWN IN" before cutting the place name; a
+picked monster's place stops before its page button; the side panel frames each item count; cut text ends in "."; door
+labels on the map move clear of its side buttons. Checked in RetroArch mode on top of Dual's own tests: ratest, linktest
+(the night walk, the device's Risky's Hideout state, 854x480), bosstest in both modes, openmaptest.
+0.19: boss names and numbers from the user's play (Nov 26). Twinkle Palace's boss is DRAGON RIDER (was PILLAR MASK); the
+Tinkertank's second count is STONES LEFT (was LAMPS LEFT: they are stones). And "bosses take one more hit after health is at
+0": where the game counts a boss below zero (the giant eye, the Golem, the Horned Knight, the Dragon Rider, the Tinkertank's
+core) the panel shows one more, so the last hit is at 1 and 0 is beaten (Dragon Rider 12 / 12, Horned Knight 30 / 30, Golem
+and Tinkertank 40 / 40, giant eye 9 / 9). The Tinker Ship and Risky were already beaten at 0. Shared page.
+0.18: the map in open areas (the four labyrinths and Risky's Hideout) at a size you can read. The user (Nov 26, on Dual 0.53, in
+Risky's Hideout): "the map is messed up": the stone walls were a grey checkered blur. The tiles were right; the map was too
+small. Those areas are whole regions, shown as a window of screens around Shantae, and the x1 view fitted the square
+9 x 9 screen window to the pane's width (about 1/8 size), from a picture stored at half detail, so fine patterns broke up.
+Now x1 shows about 2.5 screens around her (x2 closer, ALL the same size and draggable, as in other places), from a 7 x 7
+screen window drawn at full detail. Other places look as before. Shared page, so Shantae Dual's next build gets it too.
+0.17: the health of every boss (the user, Nov 23: "Yes, all of them"). Shared page, so Shantae Dual's next build gets it too.
+- New: GIANT EYE (Dribble Fountain, 8, 2 off a hit), HORNED KNIGHT (Cackle Mound, 29), PILLAR MASK (Twinkle Palace, 11,
+  the whip works while it is down), TINKERTANK (39, with COGS LEFT and LAMPS LEFT out of 4 under it) and RISKY BOOTS (her
+  hideout fight, 25 hits; the last boss). The TINKER SHIP and GOLEM were there. All checked in the emulator, hit to death
+  (SHANTAE-RAM.md "Object nodes and bosses"). The names of the eye, knight and mask are descriptions: the game's own
+  names for them aren't known.
+- A boss is found by the script it runs, in any of the 32 object slots, and the map id isn't used any more. In 0.16 the
+  ship's bar needed map id 3, which only a warp gives: in a normal game it never showed.
+- The ship's "RISKY BOOTS 64" is gone: that byte is a screen fade, she can't be hit there.
+- Test: `tests/bosstest.py` (every fight, both modes; Cackle Mound's from a patched copy of the ROM, since it has no warp).
+0.16: in a boss fight the MAP tab shows the boss's health instead of the map (the user asked, Nov 23; boss bars used to
+exist only in Risky's ship fight, and there only after a warp, see 0.17). Shared page, so Shantae Dual's next build gets it too. Health known
+so far: Risky's ship fight (TINKER SHIP, and RISKY BOOTS once she is hurt) and the Golem Mine boss (GOLEM, TASVideos'
+$364C: 39 at the start). The other tabs keep the small bar. Dribble Fountain's, Cackle Mound's, Twinkle Palace's and the
+Hideout's bosses had no known health address yet (0.17 has them): the map stayed there. Test: `tests/bosstest.py`.
+0.15: the Zombie Caravan (the user asked, Nov 23; SHANTAE-RAM.md "Zombie Caravan"). Its gates sit at night on one of four
+area edges, $CAB9: Mens Desert / Naga Wasteland, Eagle Wasteland / Mud Bog, Rain Storm River / Snail Wasteland, Ghost
+Forest / Archer Forest (a new game's spot). Once Rottytops' step $CA9D is 6 it moves: each nightfall sets $C3FD, and the
+first caravan edge walked after it picks another spot. Shared page, so Shantae Dual's next build gets it too.
+- The map's night card (tap the DUSK / DAWN timer) says where it is tonight: BETWEEN one area AND the other. While a
+  move is due (or by day, once it moves), it lists the three spots it can move to.
+- The ways card (THIS PLACE LEADS TO) has NIGHT> / NIGHT< CARAVAN GATES on tonight's two edges, or MAYBE CARAVAN on
+  the edges it can move to. The gates' own edges follow the spot. Before, Ghost Forest always had the caravan, and the
+  gates always led to Ghost and Archer Forest, which was wrong once it moved.
+- One more byte read each tick ($C3FD), in the C300 block RetroArch mode already reads.
+- The night card's long rows ran past its edge on narrow cards (16:9 beside the status column, 256-wide pages). They
+  are shorter there now; a 4:3 page keeps its rows.
+- Test: `tests/caravantest.py` (driver dumps of every case, both modes, four screen shapes, three button sizes).
+0.14: fixes from the Nov 18 headless playthrough (`tests/playthrough.py`; report in the Shantae folder,
+`Renders\Link playthrough 0.13\findings.md`). Shared page, so Shantae Dual's next build gets them too.
+- Risky's Hideout: the map threw on every update, and the MAP tab stopped redrawing there. On arrival
+  $CB43/$CB45 stay at 56,25 while the camera pans near screen 15,14, and `clampRoom()`'s window around them came out
+  with a negative size. The window now follows the camera when Shantae's saved position is off screen. Every
+  `render()` caller also refuses an empty rectangle.
+- The title screen and file select show WAITING FOR THE GAME (not in play, and no hearts yet) instead of an empty
+  game. The gear still opens OPTIONS.
+- PROGRESS > STATS > SIGNED RUNS: the runs the ending card saved, newest first, with date, play time, completion,
+  monsters, times down and the signature.
+- 100% on a GBC: Tinkerbat (GBA only) counts toward DANCES only in GBA mode or once learned, as on the dance list.
+  A GBC game used to top out at 98%.
+- Talisman 2's hint: "Cave between Waterfall Lake and the hidden waterfall" (cave 7), not "the wasteland and the lake".
+- Risky Boots is met only in her hideout fight (type 220). Type 31 is her in the Dribble Fountain scenes, where she
+  lit up long before any fight.
+Story step 1 ("...to Water Town, then into the Dribble Fountain") was left as is: on a new game the fountain's door
+didn't open from anywhere tried.
+0.13: the page from Shantae Dual 0.46. The bestiary has Dribble Fountain's four enemies (EYE BUBBLE, MERMAN, WATER
+SPIRIT, SEA URCHIN; 50 entries, pictures from the ROM), and taps map through the canvas's own rectangle (Dual 0.42).
+SINGLE SCREEN's panel sizing and auto dance stay Dual-only (`DUAL` is false here, and the panel calls check `N.panelOn`).
+Tested in headless Chromium in both modes (Gambatte and mGBA memory maps) and with `ratest.py`; not on a device.
 0.12: its own launcher icon (the user's Pixel Icon Lab export, in linkapp/res): adaptive, round and themed versions.
 0.11: after 0.10 a friend still saw "isn't responding" about 1 time in 10. A cold start at CPU / 6 in headless Chromium has
 no stall over 170 ms (`linktest.py --stalls 6`), so page load isn't the likely cause. So the card now also shows Android's
@@ -103,7 +169,10 @@ bash tools/build_link_apk.sh                         # -> out/Shantae Link <VERS
 python3 tests/ratest.py DUMP                         # RetroArch.java on the desktop JVM against tests/mock_ra.py
 python3 tests/linktest.py DUMP out --ra [--ra-state norom|badrom|noreply|nogame|wrong]   # the page in RetroArch mode
 python3 tests/mock_ra.py DUMP_OR_DIR --port 55355    # a stand-in RetroArch for the app itself
+python3 tests/playthrough.py OUTDIR                  # ~10 min: one game run, new game to THE END, with one page in RetroArch mode
+python3 tests/caravantest.py [OUT]                   # ~4 min: the Zombie Caravan's night card and ways rows, both modes
 ```
+The Nov 18 playthrough of 0.13 (findings and renders): `Renders\Link playthrough 0.13\findings.md` in the Shantae folder.
 Against a real RetroArch (from WSL its address is the Windows side, `ip route` default, e.g. 172.21.144.1):
 ```
 python3 tests/ra_state.py TEMPLATE.state DRIVER.st "/mnt/c/RetroArch-Win64/states/Gambatte/Shantae (USA).state9"

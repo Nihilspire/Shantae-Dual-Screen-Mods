@@ -10,6 +10,7 @@
   var cv = document.getElementById('c'), ctx = cv.getContext('2d');
   var W = 256, H = 240, info = {}, page = 'main', sel = 0, scroll = 0, rows = [], tick = 0, toastMsg = '', toastT = 0;
   var thumbs = {}, binds = [], waiting = -1, confirm = null;
+  var arm = null, stMsg = '', stMsgAt = 0, focus = 0, lastCol = 0;     // SAVE STATES (0.60): the armed button, the message, the d-pad's button
   // 0.28: the menus made from the game's own screens (0.2-0.27, gbkit.js) are gone; this is the only look.
   // colours of the game's text box (CGB palette 7 after LCD colour correction) and Shantae's purple / gold
   var C = { white: '#f8f0e0', ink: '#f8e070', red: '#e0584a', dred: '#702830', purple: '#b070e8', dpurple: '#3a1858', night: '#180a28',
@@ -35,7 +36,7 @@
   window.onAssets = function () { refreshInfo(); build(); draw(); music(); };
   window.onExtract = function (p) { info.extractPct = p; draw(); };
   window.refresh = function () { refreshInfo(); build(); draw(); music(); };
-  window.show = function (mode) { refreshInfo(); page = 'main'; sel = 0; scroll = 0; confirm = null; thumbs = {}; build(); draw(); music(); };
+  window.show = function (mode) { refreshInfo(); page = 'main'; sel = 0; scroll = 0; confirm = null; thumbs = {}; arm = null; stMsg = ''; build(); draw(); music(); };
   window.toast = function (m) { toastMsg = m; toastT = tick + 40; draw(); };
   window.onRebind = function () { waiting = -1; loadBinds(); build(); draw(); };
 
@@ -53,11 +54,6 @@
     var i = list.indexOf(String(info.settings[k] == null ? list[0] : info.settings[k])); i = (i + (dir || 1) + list.length) % list.length; set(k, list[i]);
   }
   function onoff(v) { return v ? 'ON' : 'OFF'; }
-  function slotTime(t) {
-    if (!t) return '- EMPTY -';
-    var d = new Date(t), p = function (n) { return n < 10 ? '0' + n : '' + n; };
-    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-  }
 
   function build() {
     var s = info.settings || {}, rom = info.rom || {};
@@ -69,8 +65,7 @@
       var pause = info.mode === 'pause';
       if (pause) {
         rows.push({ label: 'RESUME', fn: function () { H0.resume(); } });
-        rows.push({ label: 'SAVE STATE', fn: function () { go('save'); } });
-        rows.push({ label: 'LOAD STATE', fn: function () { go('load'); } });
+        rows.push({ label: 'SAVE STATES', fn: function () { go('states'); } });     // 0.60: one page, SAVE and LOAD on each card
         if (!info.linkShown) rows.push({ label: 'LINK SCREEN', fn: function () { H0.showLink(true); } });
         rows.push({ label: 'SETTINGS', fn: function () { go('settings'); } });
         rows.push({ label: 'RESET', fn: function () { ask('RESET THE GAME?', function () { H0.reset(); }); } });
@@ -80,21 +75,13 @@
         if (rom.present) rows.push({ label: info.auto ? 'NEW GAME' : 'START', fn: function () {
           if (info.auto) ask('START OVER? CONTINUE DATA STAYS', function () { H0.start(false); }); else H0.start(false);
         } });
-        if (rom.present) rows.push({ label: 'LOAD STATE', fn: function () { go('load'); } });
+        if (rom.present) rows.push({ label: 'LOAD STATE', fn: function () { go('states'); } });    // the same page, SAVE dim
         else rows.push({ label: 'SELECT ROM', fn: function () { H0.pickRom(); } });
         rows.push({ label: 'SETTINGS', fn: function () { go('settings'); } });
         rows.push({ label: 'EXIT', fn: function () { H0.exit(); } });
       }
-    } else if (page === 'save' || page === 'load') {
-      (info.slots || []).forEach(function (sl) {
-        rows.push({ label: 'SLOT ' + sl.n, value: slotTime(sl.time), slot: sl.n, time: sl.time, fn: function () {
-          if (page === 'save') {
-            var doSave = function () { var ok = H0.save(sl.n); delete thumbs[sl.n]; refreshInfo(); build(); toast(ok ? 'SAVED TO SLOT ' + sl.n : 'SAVE FAILED'); };
-            if (sl.time) ask('OVERWRITE SLOT ' + sl.n + '?', doSave); else doSave();
-          } else if (sl.time) { if (!H0.load(sl.n)) toast('LOAD FAILED'); }
-        } });
-      });
-      backRow();
+    } else if (page === 'states') {
+      // drawn and driven by statesPage() / statesPad(): four cards and BACK, no rows
     } else if (page === 'settings') {             // categories
       sub('DISPLAY', 'display');
       sub('SCREENS', 'screens');
@@ -127,6 +114,8 @@
       backRow();
     } else if (page === 'screens') {
       if (!info.linux) opt('LAYOUT', { second: 'SECOND SCREEN', single: 'SINGLE SCREEN' }[s.layout] || 'SECOND SCREEN', function (d) { cycle('layout', ['second', 'single'], d); });
+      // 0.48: the Link screen's tabs, gear, dance rows and small buttons bigger, for small screens (N.buttons() on the page)
+      if (!info.linux) opt('LINK BUTTONS', { 100: 'NORMAL', 150: 'LARGE', 200: 'LARGER' }[s.linkButtons] || 'NORMAL', function (d) { cycle('linkButtons', ['100', '150', '200'], d); });
       if (info.linux || s.layout !== 'single') {        // on one screen the rest don't apply
         if (!info.linux) opt('SPLIT', { auto: 'AUTO', off: 'OFF', lr: 'SIDE BY SIDE', tb: 'TOP + BOTTOM' }[s.split] || 'AUTO', function (d) { cycle('split', ['auto', 'off', 'lr', 'tb'], d); });
         if (!info.linux && (s.split === 'lr' || s.split === 'tb')) opt('HINGE GAP', (s.gap || 0) + 'DP', function (d) { cycle('gap', ['0', '16', '26', '34', '40'], d); });
@@ -211,10 +200,15 @@
   function loadBinds() { try { binds = JSON.parse(H0.binds()); } catch (e) { binds = []; } }
   function firstSelectable() { for (var i = 0; i < rows.length; i++) if (!rows[i].head) return i; return 0; }
   var stack = [];
-  function go(p) { stack.push([page, sel]); page = p; sel = 0; scroll = 0; refreshInfo(); build(); }
+  function go(p) {
+    stack.push([page, sel]); page = p; sel = 0; scroll = 0; refreshInfo(); build();
+    if (p === 'states') { arm = null; stMsg = ''; focus = firstFocus(); }
+  }
   function back() {
     if (waiting >= 0) { waiting = -1; H0.cancelRebind(); build(); return; }
     if (confirm) { confirm = null; return; }
+    if (page === 'states' && arm) { arm = null; return; }                 // with a button armed, BACK (B or the button) only disarms
+    if (page === 'states') stMsg = '';
     if (!stack.length) { if (info.mode === 'pause') H0.resume(); return; }
     var s = stack.pop(); page = s[0]; sel = s[1]; refreshInfo(); build();
   }
@@ -265,13 +259,8 @@
       draw(); return;
     }
     if (waiting >= 0) { if (k === 'back') back(); draw(); return; }
-    if ((page === 'save' || page === 'load') && (k === 'up' || k === 'down' || k === 'left' || k === 'right')) {
-      var n = rows.length - 1;                     // slots, then BACK
-      if (sel >= n) { if (k === 'up') sel = n - 1; else if (k === 'down') sel = 0; }
-      else if (k === 'left' || k === 'right') sel = (sel & ~1) | ((sel & 1) ^ 1);
-      else if (k === 'down') sel = sel + 2 >= n ? n : sel + 2;
-      else sel = sel - 2 < 0 ? n : sel - 2;
-    } else if (k === 'up' || k === 'down') {
+    if (page === 'states') { statesPad(k); refreshInfo(); build(); draw(); return; }
+    if (k === 'up' || k === 'down') {
       var d = k === 'up' ? -1 : 1, i = sel;
       do { i = (i + d + rows.length) % rows.length; } while (rows[i].head && i !== sel);
       sel = i;
@@ -290,6 +279,7 @@
       var b = hit[i];
       if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) { b.fn(x - b.x < b.w / 3 ? -1 : 1); refreshInfo(); build(); draw(); return; }
     }
+    if (page === 'states' && arm) { arm = null; draw(); }                 // a tap on nothing clears the arm
   });
   var startY = null;
   cv.addEventListener('touchstart', function (e) { startY = e.touches[0].clientY; }, { passive: true });
@@ -356,7 +346,7 @@
         if (ph > 14 && ph < 22) { ctx.fillRect(sx - 1, sy, 3, 1); ctx.fillRect(sx, sy - 1, 1, 3); }
       }
     });
-    var cx = W / 2, y = 12;
+    var cx = W / 2, y = page === 'states' ? 6 : 12;
     if (page === 'main' && info.mode !== 'pause') {
       G.textC(ctx, 'Shantae', cx + 2, y + 6, C.dred, 3);
       G.textC(ctx, 'Shantae', cx, y + 4, C.gold, 3);
@@ -367,14 +357,14 @@
       G.textC(ctx, romLine, cx, y, !rom.present ? C.red : rom.ok ? C.green : C.yellow);
       y += 14;
     } else {
-      var title = { main: 'PAUSE', save: 'SAVE STATE', load: 'LOAD STATE', settings: 'SETTINGS', display: 'DISPLAY', screens: 'SCREENS',
+      var title = { main: 'PAUSE', states: 'SAVE STATES', settings: 'SETTINGS', display: 'DISPLAY', screens: 'SCREENS',
                     controls: 'CONTROLS', buttons: 'CONTROLLER', sound: 'SOUND', gameplay: 'GAMEPLAY', system: 'SYSTEM',
                     dev: 'PLAYTEST CODES', warp: 'ROOM WARP' }[page] || '';
       G.textC(ctx, title, cx + 1, y + 1, C.dred, 2);
       G.textC(ctx, title, cx, y, C.gold, 2);
       y += 24;
     }
-    if (page === 'save' || page === 'load') { slotGrid(y); finish(); return; }
+    if (page === 'states') { statesPage(y); finish(); return; }
     var centered = page === 'main', rowH = centered ? 16 : 12;
     if (page === 'settings') rowH = 14;
     var foot = page === 'main' && info.mode !== 'pause' ? 26 : 8;
@@ -432,36 +422,129 @@
     }
   }
 
-  // SAVE / LOAD: 2x2 cards with the slot's screenshot (Game Boy 10:9), then BACK. Every card is one big tap target.
-  function slotGrid(y) {
-    var n = rows.length - 1, gap = 6, backH = 24;
-    var gw = Math.min(W - 16, 336), cw = Math.floor((gw - gap) / 2);
-    var ch = Math.floor((H - y - backH - 8 - gap) / 2);
-    var th = Math.min(ch - 28, Math.round((cw - 16) * 0.9)), tw = Math.round(th * 10 / 9);
-    ch = th + 28; cw = Math.max(cw, tw + 16);
-    cw = Math.ceil(cw / 8) * 8; ch = Math.ceil(ch / 8) * 8;
-    var x0 = Math.round((W - (cw * 2 + gap)) / 2);
-    for (var i = 0; i < n; i++) {
-      var r = rows[i], on = i === sel, x = x0 + (i % 2) * (cw + gap), yy = y + Math.floor(i / 2) * (ch + gap);
-      G.frame(ctx, x, yy, cw / 8, ch / 8, on ? { ink: C.white, red: C.gold, fill: C.sel } : BOX);
-      var tx = x + Math.round((cw - tw) / 2), ty = yy + 6;
-      var im = r.time ? thumbs[r.slot] : null;
-      if (r.time && im === undefined) {
-        thumbs[r.slot] = null;
-        var url = H0.thumb ? H0.thumb(r.slot) : '';
-        if (url) (function (k) { var img = new Image(); img.onload = function () { thumbs[k] = img; draw(); }; img.src = url; })(r.slot);
-      }
-      if (im) ctx.drawImage(im, tx, ty, tw, th);
-      else { ctx.fillStyle = '#100818'; ctx.fillRect(tx, ty, tw, th); G.textC(ctx, r.time ? '...' : 'EMPTY', x + cw / 2, ty + th / 2 - 4, C.grey); }
-      G.text(ctx, String(r.slot), x + 8, yy + ch - 17, on ? C.gold : C.ink);
-      if (r.time) G.textR(ctx, r.value, x + cw - 8, yy + ch - 17, on ? C.white : C.teal);
-      (function (idx, rr) { hit.push({ x: x, y: yy, w: cw, h: ch, fn: function () { sel = idx; if (rr.fn) rr.fn(1); } }); })(i, r);
-    }
-    var by = y + 2 * (ch + gap), bw = 12, bx = Math.round(W / 2 - bw * 4), bon = sel === n;
-    G.frame(ctx, bx, by, bw, 3, bon ? { ink: C.white, red: C.gold, fill: C.sel } : BOX);
-    G.textC(ctx, 'BACK', W / 2, by + 8, bon ? C.white : C.ink);
-    hit.push({ x: bx, y: by, w: bw * 8, h: backH, fn: function () { sel = n; back(); } });
+  // ------------------------------------------------------------------ SAVE STATES (0.60, Dual Playbook 12-save-states.md)
+  // One page, from the pause menu's SAVE STATES and the launcher's LOAD STATE: four cards (the picture, SLOT n, the date, SAVE
+  // and LOAD) and BACK. SAVE on an empty slot saves at once; SAVE on a used slot and LOAD arm first (the button turns red and
+  // reads SURE?), and a second tap on the same button acts. Any other button disarms and acts as its own first tap; BACK, a
+  // tap on nothing or 3 s disarm. LOAD on an empty slot is dim, and so is every SAVE on the launcher (no game running; a load
+  // there starts the game from that slot). A save stays on the page (SAVED TO SLOT n); a load closes the menu and the game
+  // shows LOADED SLOT n (MainActivity). The d-pad moves between the eight buttons and BACK, A taps, B is BACK. The same
+  // slot files as the Link page's cards: slot1-4.st and their .png pictures.
+  var MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  function when(t) {                     // [day, time] in local time: TODAY, YESTERDAY or NOV 3, and 9:05
+    var d = new Date(t), now = new Date(), day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var day = t >= day0 ? 'TODAY' : t >= day0 - 864e5 ? 'YESTERDAY' : MON[d.getMonth()] + ' ' + d.getDate();
+    return [day, d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes()];
   }
+  function slotInfo(n) { var s = (info.slots || []).filter(function (q) { return q.n === n; })[0]; return { n: n, time: s && s.time ? s.time : 0 }; }
+  function stCols() { return W > 3 * H ? 4 : H > W * 1.3 ? 1 : 2; }       // one row on a very wide pane, one column on a tall one
+  function stLive(n, what) { return what === 'save' ? info.mode === 'pause' : !!slotInfo(n).time; }
+  function firstFocus() {
+    if (info.mode === 'pause') return 0;
+    for (var n = 1; n <= 4; n++) if (slotInfo(n).time) return 2 * n - 1;      // the launcher: the first LOAD that can load
+    return 8;
+  }
+  function stSay(m) { stMsg = m; stMsgAt = Date.now(); }
+  function stTap(n, what) {
+    if (!stLive(n, what)) { arm = null; return; }
+    var used = !!slotInfo(n).time;
+    if ((what === 'load' || used) && !(arm && arm.n === n && arm.what === what)) { arm = { n: n, what: what, t: Date.now() }; stMsg = ''; return; }
+    arm = null;
+    if (what === 'save') { var ok = H0.save(n); delete thumbs[n]; refreshInfo(); stSay(ok ? 'SAVED TO SLOT ' + n : 'SAVE FAILED'); }
+    else if (!H0.load(n)) stSay('LOAD FAILED');
+  }
+  function statesPad(k) {                // buttons: card i's SAVE is 2i and its LOAD 2i+1 (reading order); BACK is 8
+    var cols = stCols(), per = 2 * cols, rowsN = 4 / cols;
+    if (k === 'ok') { if (focus === 8) back(); else stTap((focus >> 1) + 1, focus & 1 ? 'load' : 'save'); return; }
+    if (k === 'back') { back(); return; }
+    if (focus === 8) {
+      if (k === 'up') focus = (rowsN - 1) * per + lastCol; else if (k === 'down') focus = lastCol;
+      return;
+    }
+    var row = Math.floor(focus / per), col = focus % per;
+    if (k === 'left') col = (col + per - 1) % per;
+    else if (k === 'right') col = (col + 1) % per;
+    else if (k === 'up' || k === 'down') {
+      var nr = row + (k === 'up' ? -1 : 1);
+      if (nr < 0 || nr >= rowsN) { lastCol = col; focus = 8; return; }
+      row = nr;
+    }
+    focus = row * per + col;
+  }
+  function statesPage(y0) {
+    var cols = stCols(), rowsN = 4 / cols, gap = 4, backH = 14, hintH = 22;
+    var gw = Math.min(W - 8, cols === 1 ? 336 : cols === 2 ? 480 : 960);
+    var cw = Math.floor((gw - gap * (cols - 1)) / cols / 8) * 8;
+    var ch = Math.floor((H - y0 - hintH - backH - 8 - gap * (rowsN - 1)) / rowsN / 8) * 8;
+    ch = Math.max(56, Math.min(ch, cols === 1 ? 96 : 120));
+    var x0 = Math.round((W - (cw * cols + gap * (cols - 1))) / 2);
+    for (var i = 0; i < 4; i++) stCard(slotInfo(i + 1), x0 + (i % cols) * (cw + gap), y0 + Math.floor(i / cols) * (ch + gap), cw, ch);
+    // the line under the cards: what the second tap will do, or what the last one did
+    var hy = y0 + rowsN * (ch + gap) + 1, lines = [], col = C.green;
+    if (arm) {
+      col = C.red;
+      lines = arm.what === 'save' ? ['TAP AGAIN TO SAVE OVER SLOT ' + arm.n + '.']
+                                  : ['TAP AGAIN TO LOAD SLOT ' + arm.n + '.'].concat(info.mode === 'pause' ? ['PLAY SINCE THEN IS LOST.'] : []);
+      if (lines.length > 1 && lines.join(' ').length * 8 <= W - 8) lines = [lines.join(' ')];
+    } else if (stMsg && Date.now() - stMsgAt < 3000) { lines = [stMsg]; if (/FAILED/.test(stMsg)) col = C.red; }
+    lines.forEach(function (l, k) { G.textC(ctx, l, W / 2, hy + k * 10, col); });
+    var bw = 64, bx = Math.round(W / 2 - bw / 2), by = H - backH - 4, on = focus === 8;
+    ctx.fillStyle = on ? C.sel : C.dpurple; ctx.fillRect(bx, by, bw, backH);
+    ctx.strokeStyle = on ? C.gold : C.dred; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, backH - 1);
+    G.textC(ctx, 'BACK', W / 2, by + 3, on ? C.white : C.ink);
+    hit.push({ x: bx, y: by, w: bw, h: backH, id: 'back', fn: function () { focus = 8; back(); } });
+  }
+  function stCard(sl, x, y, w, h) {
+    G.frame(ctx, x, y, w / 8, h / 8, BOX);
+    var ix = x + 7, iy = y + 7, iw = w - 14, ih = h - 14, bh = 12;
+    var ph = ih - bh - 3, side = iw - 76 >= 40;                       // the picture beside the words (72 px of them) if there's room
+    var pw = side ? Math.min(Math.round(ph * 1.8), iw - 76) : iw;
+    if (!side) ph -= 20;                                               // else the words go under it
+    stPic(sl, ix, iy, pw, ph);
+    var d = sl.time ? when(sl.time) : null, tx = side ? ix + pw + 4 : ix, ty = side ? iy + 1 : iy + ph + 2, tw = side ? iw - pw - 4 : iw;
+    G.text(ctx, 'SLOT ' + sl.n, tx, ty, C.ink);
+    if (!d) G.text(ctx, 'EMPTY', tx, ty + 10, C.grey);
+    else if ((d[0].length + 1 + d[1].length) * 8 <= tw) G.text(ctx, d[0] + ' ' + d[1], tx, ty + 10, C.teal);
+    else if (side) { G.text(ctx, d[0], tx, ty + 10, C.teal); G.text(ctx, d[1], tx, ty + 20, C.teal); }
+    else { G.textR(ctx, d[1], tx + tw, ty, C.teal); G.text(ctx, d[0], tx, ty + 10, C.teal); }
+    var by = iy + ih - bh, bw = Math.floor((iw - 4) / 2);
+    stButton(sl.n, 'save', ix, by, bw, bh);
+    stButton(sl.n, 'load', ix + bw + 4, by, iw - bw - 4, bh);
+  }
+  function stPic(sl, x, y, w, h) {
+    if (!sl.time) {                                                    // an empty slot: a dim frame with EMPTY
+      ctx.fillStyle = '#0c0614'; ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = '#3a2a4e'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      G.textC(ctx, 'EMPTY', x + w / 2, y + Math.floor(h / 2) - 4, '#5a4a6e');
+      return;
+    }
+    var im = thumbs[sl.n];
+    if (im === undefined) {
+      thumbs[sl.n] = null;                                             // asked for; false once it's known there is none
+      var url = H0.thumb ? H0.thumb(sl.n) : '';
+      if (!url) thumbs[sl.n] = false;
+      else (function (k) { var img = new Image(); img.onload = function () { thumbs[k] = img; draw(); };
+                           img.onerror = function () { thumbs[k] = false; draw(); }; img.src = url; })(sl.n);
+      im = thumbs[sl.n];
+    }
+    ctx.fillStyle = '#000'; ctx.fillRect(x, y, w, h);
+    if (im) {                                                          // the whole picture in its own shape (16:9 with WIDE VIEW)
+      var s = Math.min(w / im.width, h / im.height), dw = Math.max(1, Math.round(im.width * s)), dh = Math.max(1, Math.round(im.height * s));
+      ctx.drawImage(im, x + Math.round((w - dw) / 2), y + Math.round((h - dh) / 2), dw, dh);
+    } else if (im === false) G.textC(ctx, w >= 60 ? 'Shantae' : 'S', x + w / 2, y + Math.floor(h / 2) - 4, '#5a3a6a');   // no picture: the logo, dimmed
+  }
+  function stButton(n, what, x, y, w, h) {
+    var idx = 2 * (n - 1) + (what === 'load' ? 1 : 0), live = stLive(n, what), armed = !!(arm && arm.n === n && arm.what === what), on = focus === idx;
+    ctx.fillStyle = armed ? C.red : !live ? '#140a1e' : on ? C.sel : C.dpurple; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = on ? C.gold : armed ? C.red : live ? C.dred : '#2a1838'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    G.textC(ctx, armed ? 'SURE?' : what === 'save' ? 'SAVE' : 'LOAD', x + w / 2, y + Math.floor((h - 8) / 2), armed ? C.night : !live ? '#4a3a5e' : on ? C.white : C.ink);
+    hit.push({ x: x, y: y, w: w, h: h, id: what + n, fn: function () { focus = idx; stTap(n, what); } });
+  }
+  // tests/savestatetest.py: what the page shows and where its buttons are
+  window._menuState = function () {
+    return { page: page, mode: info.mode, focus: focus, arm: arm, msg: stMsg && Date.now() - stMsgAt < 3000 ? stMsg : '', W: W, H: H,
+             buttons: hit.filter(function (b) { return b.id; }).map(function (b) { return [b.id, b.x, b.y, b.w, b.h]; }) };
+  };
 
   function drawConfirm() {
     hit.push({ x: 0, y: 0, w: W, h: H, fn: function () {} });
@@ -498,5 +581,9 @@
   }
 
   refreshInfo(); build(); resize(); music();
-  setInterval(function () { tick++; if (tick % 4 === 0 || toastT >= tick) draw(); }, 50);
+  setInterval(function () {
+    tick++;
+    if (arm && Date.now() - arm.t >= 3000) { arm = null; draw(); }       // SURE? clears after 3 s
+    if (tick % 4 === 0 || toastT >= tick) draw();
+  }, 50);
 })();

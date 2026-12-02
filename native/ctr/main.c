@@ -6,17 +6,19 @@
  * monsters met are written next to the ROM. Nothing from the game ships in the .3dsx.
  *
  * Controls: D-pad, A, B, Start, Select as on the Game Boy. R held: fast-forward (3x, no sound). A, B, Start, Select and
- * fast-forward can be moved to other buttons on the menu's SETTINGS page. L+X / L+Y: save / load state slot 1.
- * Start+Select: save and quit. Touch: the Link screen (tabs, tap an item to equip it); the gear in its top right corner
- * pauses and opens the menu (state slots 1-3 with pictures, SETTINGS, RESUME, QUIT). */
+ * fast-forward can be moved to other buttons on the menu's SETTINGS page. L+X / L+Y: quick save / load (0.26: a state of
+ * their own, not slot 1). Start+Select: save and quit. Touch: the Link screen (tabs, tap an item to equip it); the gear in
+ * its top right corner pauses and opens the menu (RESUME, SAVE STATES: slots 1-4 with pictures, SETTINGS, QUIT). */
 #include <3ds.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
+#include <time.h>
 #include "../gbcore.h"
 #include "linkscr.h"
+#include "slots.h"
 #ifdef CTR_TEST
 #include "test_script.h"     /* written by native/ctr/test/build_test.sh: #define TEST_SCRIPT {...}, {...} */
 #endif
@@ -38,12 +40,11 @@ static int vram(unsigned b, unsigned o) { return gb_vram(b, o); }
 /* ------------------------------------------------------------------ screens */
 /* 3DS framebuffers are stored rotated: pixel (x, y) of a 400x240 / 320x240 screen at fb[x * 240 + 239 - y]. */
 static void drawTop(const uint16_t *gb, int w, int h) {
-    /* source rows/columns for the 1.5x scale, worked out when the width changes: the ARM11 has no divide instruction */
-    static int rowOff[216], colOf[400], tw = -1;
+    /* source columns for the 1.5x scale, worked out when the width changes: the ARM11 has no divide instruction */
+    static int colOf[400], tw = -1;
     const int cols = w > 160 ? 400 : 240;                           /* WIDE VIEW fills the screen, cropping what's over at each side */
     if (tw != w) {
         const int crop = w > 160 ? (w * 3 / 2 - 400) / 2 : 0;
-        for (int y = 0; y < 216; y++) rowOff[y] = (y * 2 / 3) * w;
         for (int x = 0; x < cols; x++) colOf[x] = (x + crop) * 2 / 3;
         tw = w;
     }
@@ -53,30 +54,49 @@ static void drawTop(const uint16_t *gb, int w, int h) {
         const uint16_t *col = gb + colOf[x];
         uint16_t *dst = fb + (ox + x) * 240 + 239 - oy;
         if (x && colOf[x] == colOf[x - 1]) { memcpy(dst - 215, dst - 240 - 215, 216 * 2); continue; }   /* every third column repeats */
-        for (int y = 0; y < 216; y++) dst[-y] = col[rowOff[y]];
+        /* rows: line y shows source line y * 2 / 3, so each three lines are two source lines a, a, b */
+        for (int g = 0; g < 72; g++, dst -= 3, col += 2 * w) {
+            const uint16_t a = col[0];
+            dst[0] = a; dst[-1] = a; dst[-2] = col[w];
+        }
     }
     (void)h;
 }
-/* the borders (linkscr.c link_border, 400x240 row-major) onto the top screen; the game is drawn over the middle after */
-static void drawBorder(const uint16_t *b) {
-    uint16_t *fb = (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
-    for (int x = 0; x < 400; x++) {
-        uint16_t *dst = fb + x * 240 + 239;
-        for (int y = 0; y < 240; y++) dst[-y] = b[y * 400 + x];
-    }
+/* the borders (linkscr.c link_border, 400x240 row-major) as the top screen's buffers store them, rotated. 0.24 keeps this ready
+ * (rotating the 96,000 pixels into each buffer on the first visible frame of a one-screen room or a menu cost it a refresh):
+ * showing the borders is a copy, and the game is drawn over the middle after */
+static uint16_t borderFb[400 * 240];
+static int borderFbOk;
+static void rotateBorder(const uint16_t *b) {                      /* in 16 x 16 blocks: a row and a column of cache lines at a time */
+    for (int xb = 0; xb < 400; xb += 16) for (int yb = 0; yb < 240; yb += 16)
+        for (int y = yb; y < yb + 16; y++) {
+            const uint16_t *src = b + y * 400;
+            for (int x = xb; x < xb + 16; x++) borderFb[x * 240 + 239 - y] = src[x];
+        }
+    borderFbOk = 1;
 }
+static void drawBorder(void) { memcpy(gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), borderFb, sizeof borderFb); }
+/* is the picture one colour (sampled)? The black between areas (wide.c cannot_be_wide, 0.52) stays the wide picture */
+static int oneColour(const uint16_t *p, int n) { for (int i = 1; i < n; i += 211) if (p[i] != p[0]) return 0; return 1; }
 static void clearTop(void) {
     for (int i = 0; i < 2; i++) {
         memset(gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), 0, 400 * 240 * 2);
         gfxFlushBuffers(); gfxSwapBuffers();
     }
 }
+static int bottomDrawn;                                            /* the bottom screen changed since the last flush */
 static void drawBottom(const uint16_t *link) {
     uint16_t *fb = (uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
     for (int x = 0; x < LINK_W; x++) {
         uint16_t *dst = fb + x * 240 + 239;
         for (int y = 0; y < LINK_H; y++) dst[-y] = link[y * LINK_W + x];
     }
+    bottomDrawn = 1;
+}
+/* gfxFlushBuffers flushes both screens every frame; the bottom one only changes 6 times a second */
+static void flushScreens(void) {
+    GSPGPU_FlushDataCache(gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), 400 * 240 * 2);
+    if (bottomDrawn) { GSPGPU_FlushDataCache(gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL), 320 * 240 * 2); bottomDrawn = 0; }
 }
 
 /* ------------------------------------------------------------------ sound (NDSP; silent when the DSP firmware is missing) */
@@ -117,54 +137,86 @@ static void *readFile(const char *p, size_t *n) {
     void *b = malloc(*n); if (b && fread(b, 1, *n, f) != *n) { free(b); b = NULL; }
     fclose(f); return b;
 }
-/* state slots: shantae.st1-st3 (st1 is 0.1-0.7's one state), each with shantae.th1-th3: "SDT1", the place (24 bytes) and
- * a THUMB_W x THUMB_H picture of the game, for the menu */
+/* state slots (0.26, slots.c): shantae.st1-st4 (st1-st3 are 0.1-0.25's), each with shantae.th1-th4: its picture, time and
+ * place; shantae.stq the quick state (L+X / L+Y). The menu's SAVE STATES page shows them. */
 static LinkMenu menu;
-static uint16_t thumbs[MENU_SLOTS][THUMB_W * THUMB_H];
-static void slotPath(char *p, size_t n, const char *ext, int slot) { snprintf(p, n, "%s.%s%d", STATE, ext, slot + 1); }
-static void readSlots(void) {
-    for (int i = 0; i < MENU_SLOTS; i++) {
-        char p[340]; FILE *f;
-        slotPath(p, sizeof p, "st", i);
-        menu.have[i] = (f = fopen(p, "rb")) != NULL; if (f) fclose(f);
-        menu.thumb[i] = NULL; menu.place[i][0] = 0;
-        slotPath(p, sizeof p, "th", i);
-        size_t n; uint8_t *b = readFile(p, &n);
-        if (b && n == 4 + 24 + sizeof thumbs[i] && !memcmp(b, "SDT1", 4)) {
-            memcpy(menu.place[i], b + 4, 24); menu.place[i][23] = 0;
-            memcpy(thumbs[i], b + 28, sizeof thumbs[i]); menu.thumb[i] = thumbs[i];
-        }
-        free(b);
+/* a slot saved before 0.26 has no time in its picture file: the SD card's own time for the state (0: not known). Azahar
+ * has no file times: it gives the 3DS's zero, 2000-01-01, which showed as JAN 1 2000 */
+static int64_t fileTime(const char *p) {
+    u64 t = 0;
+    return R_SUCCEEDED(archive_getmtime(p, &t)) && t > 946684800ull + 86400 ? (int64_t)t : 0;
+}
+/* ------------------------------------------------------------------ writing in the background (0.19)
+ * The battery save, the monsters met and the settings were written every 10 s on the game's own thread, and in Azahar
+ * those SD card writes held the game 60-170 ms (4 to 10 frames). Now the main thread hands a copy to a worker thread
+ * (lower priority, same core: it runs while the main one waits for the screen), which writes the newest copy of each
+ * file. Until the worker is stopped at quit, only it writes these three files. */
+enum { SAVE_SRM, SAVE_MONS, SAVE_PREFS, SAVE_N };
+static struct { uint8_t *buf[2]; size_t cap, n; int pending; } slot[SAVE_N];   /* buf[0] the main thread's, buf[1] the worker's */
+static LightLock saveLock; static LightEvent saveEv; static Thread saveThread; static volatile int saveQuit;
+static void putFile(int k, const uint8_t *b, size_t n) {
+    const char *path = k == SAVE_SRM ? SRM : k == SAVE_MONS ? MONS : PREFS;
+    if (k == SAVE_SRM) {                                           /* as gb_sram_save: a .tmp first, then renamed over */
+        char tmp[340]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
+        FILE *f = fopen(tmp, "wb"); if (!f) return;
+        int ok = fwrite(b, 1, n, f) == n; fclose(f);
+        if (ok) rename(tmp, path);                                 /* libctru's rename replaces the old file */
+        return;
+    }
+    FILE *f = fopen(path, "wb"); if (f) { fwrite(b, 1, n, f); fclose(f); }
+}
+static void saveTake(void) {                                       /* the worker: swap each waiting copy in and write it */
+    for (int k = 0; k < SAVE_N; k++) {
+        size_t n = 0; uint8_t *b = NULL;
+        LightLock_Lock(&saveLock);
+        if (slot[k].pending) { b = slot[k].buf[0]; slot[k].buf[0] = slot[k].buf[1]; slot[k].buf[1] = b; n = slot[k].n; slot[k].pending = 0; }
+        LightLock_Unlock(&saveLock);
+        if (n) putFile(k, b, n);
     }
 }
-static int saveState(int slot, const char *place) {
-    char p[340]; size_t n = gb_state_size(); void *b = malloc(n); int ok = 0;
-    slotPath(p, sizeof p, "st", slot);
-    if (b && gb_state_save(b, n)) { FILE *f = fopen(p, "wb"); if (f) { ok = fwrite(b, 1, n, f) == n; fclose(f); } }
-    free(b);
-    int w; const uint16_t *pic = gb_native(&w);                    /* the real screen, not WIDE VIEW's */
-    if (ok && pic) {                                               /* the picture: every other pixel of the game screen */
-        for (int y = 0; y < THUMB_H; y++) for (int x = 0; x < THUMB_W; x++) thumbs[slot][y * THUMB_W + x] = pic[y * 2 * w + x * 2];
-        char pl[24] = { 0 }; snprintf(pl, sizeof pl, "%s", place);
-        slotPath(p, sizeof p, "th", slot);
-        FILE *f = fopen(p, "wb");
-        if (f) { fwrite("SDT1", 1, 4, f); fwrite(pl, 1, 24, f); fwrite(thumbs[slot], 1, sizeof thumbs[slot], f); fclose(f); }
-    }
-    readSlots();
-    return ok;
+static void saveWorker(void *arg) {
+    (void)arg;
+    for (;;) { LightEvent_Wait(&saveEv); int quit = saveQuit; saveTake(); if (quit) break; }
+    saveTake();
+}
+static void saveInit(size_t srmN) {
+    const size_t cap[SAVE_N] = { srmN, LINK_MONSTERS_MAX, 256 };
+    for (int k = 0; k < SAVE_N; k++) { slot[k].cap = cap[k]; slot[k].buf[0] = malloc(cap[k] ? cap[k] : 1); slot[k].buf[1] = malloc(cap[k] ? cap[k] : 1); }
+    LightLock_Init(&saveLock); LightEvent_Init(&saveEv, RESET_ONESHOT);
+    s32 prio = 0x30; svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+    saveThread = threadCreate(saveWorker, NULL, 16 * 1024, prio < 0x3F ? prio + 1 : prio, -2, false);
+}
+static void saveQueue(int k, const void *b, size_t n) {
+    if (!saveThread || n > slot[k].cap || !slot[k].buf[0] || !slot[k].buf[1]) { putFile(k, b, n); return; }   /* no worker: written here */
+    LightLock_Lock(&saveLock);
+    memcpy(slot[k].buf[0], b, n); slot[k].n = n; slot[k].pending = 1;
+    LightLock_Unlock(&saveLock);
+    LightEvent_Signal(&saveEv);
+}
+static void saveStop(void) {                                       /* at quit: the worker writes what's waiting, then ends */
+    if (!saveThread) return;
+    saveQuit = 1; LightEvent_Signal(&saveEv);
+    threadJoin(saveThread, U64_MAX); threadFree(saveThread); saveThread = NULL;
+}
+static uint8_t *srmLast; static size_t srmLastN;                   /* the battery save as last handed over */
+static void srmMark(void) {
+    size_t n; const uint8_t *s = gb_sram(&n);
+    free(srmLast); srmLast = s && n ? malloc(n) : NULL; srmLastN = srmLast ? n : 0;
+    if (srmLast) memcpy(srmLast, s, n);
+}
+static void saveSram(void) {                                       /* the battery save, only when the game changed it */
+    size_t n; const uint8_t *s = gb_sram(&n);
+    if (!s || !n || (srmLast && srmLastN == n && !memcmp(srmLast, s, n))) return;
+    srmMark();
+    saveQueue(SAVE_SRM, s, n);
 }
 static void savePrefs(void) {
     uint8_t b[256]; size_t n = link_prefs_save(b, sizeof b);
-    if (n) { FILE *f = fopen(PREFS, "wb"); if (f) { fwrite(b, 1, n, f); fclose(f); } }
+    if (n) saveQueue(SAVE_PREFS, b, n);
 }
 static void saveHall(void) {
     static uint8_t b[4096]; size_t n = link_hall_take(b, sizeof b);
     if (n) { FILE *f = fopen(HALL, "ab"); if (f) { fwrite(b, 1, n, f); fclose(f); } }
-}
-static int loadState(int slot) {
-    char p[340]; size_t n;
-    slotPath(p, sizeof p, "st", slot);
-    void *b = readFile(p, &n); int ok = b && gb_state_load(b, n); free(b); return ok;
 }
 
 /* ------------------------------------------------------------------ finding the ROM */
@@ -179,7 +231,8 @@ static void usePath(const char *dir, const char *name) {
     snprintf(ROMDIR, sizeof ROMDIR, "%s", dir);
     snprintf(ROM, sizeof ROM, "%s/%s", dir, name);
     snprintf(SRM, sizeof SRM, "%s/shantae.srm", dir);
-    snprintf(STATE, sizeof STATE, "%s/shantae", dir);               /* + .st1-.st3 and .th1-.th3 */
+    snprintf(STATE, sizeof STATE, "%s/shantae", dir);               /* + .st1-.st4, .th1-.th4 and .stq (slots.c) */
+    slots_init(STATE);
     snprintf(MONS, sizeof MONS, "%s/shantae-monsters.bin", dir);  /* the monsters met */
     { char old[320]; snprintf(old, sizeof old, "%s/shantae-icons.bin", dir); remove(old); }   /* 0.5-0.13: icons now come from the ROM */
     snprintf(PREFS, sizeof PREFS, "%s/shantae-link.cfg", dir);    /* settings and the STATS counts */
@@ -223,6 +276,15 @@ static void waitExit(const char *msg) {
     while (aptMainLoop()) { hidScanInput(); if (hidKeysDown() & KEY_START) break; gspWaitForVBlank(); }
 }
 
+#if defined(CTR_TEST) && defined(TEST_LOG_N)
+/* test build: the sound of the logged frames (int16 L R as gb_audio gives it), written as audio.raw beside timing.csv */
+static int16_t *tAud; static size_t tAudN;
+static void testAudio(const int16_t *s, int n, int frame) {
+    if (frame < TEST_LOG_AT - 1 || frame >= TEST_LOG_AT - 1 + TEST_LOG_N) return;
+    if (!tAud) tAud = malloc((size_t)TEST_LOG_N * 2400 * sizeof *tAud);
+    if (tAud && n > 0 && tAudN + (size_t)n <= (size_t)TEST_LOG_N * 2400) { memcpy(tAud + tAudN, s, (size_t)n * 2); tAudN += (size_t)n; }
+}
+#endif
 #define SCREEN_HZ 59.83                                            /* the 3DS screen's refresh */
 #define WIDE_W 268                                                 /* WIDE VIEW: 268 x 1.5 = 402, a pixel over at each side of the 400 */
 static struct { u64 gb, top, link, max; int nGb, n; } tm;           /* the frame timing (ticks) over the last second */
@@ -260,7 +322,15 @@ int main(int argc, char **argv) {
     { size_t n; uint8_t *mf = readFile(MONS, &n); if (mf) { link_monsters_load(mf, n); free(mf); } }
     { size_t n; uint8_t *pf = readFile(PREFS, &n); if (pf) { link_prefs_load(pf, n); free(pf); } }
     gb_sram_load(SRM);
+    srmMark();
+    { size_t n; gb_sram(&n); saveInit(n); }
     applySpeed(n3ds);
+#if defined(CTR_TEST) && defined(TEST_STATE)
+    {   /* test build: start from a driver state next to the ROM (a busy room for the timing log) */
+        char p[340]; size_t n; snprintf(p, sizeof p, "%s/%s", ROMDIR, TEST_STATE);
+        void *b = readFile(p, &n); if (b) { gb_state_load(b, n); free(b); }
+    }
+#endif
 
     gfxSetScreenFormat(GFX_TOP, GSP_RGB565_OES);
     gfxSetScreenFormat(GFX_BOTTOM, GSP_RGB565_OES);
@@ -275,24 +345,37 @@ int main(int argc, char **argv) {
     static uint8_t monBuf[LINK_MONSTERS_MAX];
     static uint16_t border[400 * 240];
     int borderCopies = 0;
-    u64 secAt = osGetTime(); int frames = 0, frame = 0, msgT = 0;
+    u64 secAt = osGetTime(); int frames = 0, frame = 0;
+    slots_mtime = fileTime;
+    static u32 eat;                                                /* buttons held as the menu closed: not the game's until let go */
     while (aptMainLoop()) {
         hidScanInput();
         u32 held = hidKeysHeld(), down = hidKeysDown();
+#ifdef CTR_TEST
+        {   /* test build (0.26): 3DS buttons by frame too, the TEST_SCRIPT entries' ninth field (held for the entry's frames,
+               pressed on its first), for the menu's D-pad and A and the L+X / L+Y quick state */
+            static const struct { int at, len; unsigned pad; int tx, ty, ff, dx, dy; u32 k3; } K[] = { TEST_SCRIPT };
+            for (size_t i = 0; i < sizeof K / sizeof K[0]; i++)
+                if (K[i].k3 && frame >= K[i].at && frame < K[i].at + K[i].len) { held |= K[i].k3; if (frame == K[i].at) down |= K[i].k3; }
+        }
+#endif
+        eat &= held;
         if ((held & KEY_START) && (held & KEY_SELECT)) break;
-        if ((held & KEY_L) && (down & KEY_X)) msgT = saveState(0, link_place(&in)) ? 1 : -1;   /* quick save/load: slot 1 */
-        if ((held & KEY_L) && (down & KEY_Y)) msgT = loadState(0) ? 2 : -2;
+        /* quick save / load (0.26: shantae.stq, never a slot; 0.1-0.25 wrote slot 1): no question, a line on the Link screen */
+        if ((held & KEY_L) && (down & KEY_X)) link_note(slots_quick_save() ? "QUICK SAVED" : "SAVE FAILED");
+        if ((held & KEY_L) && (down & KEY_Y)) { int r = slots_quick_load(); link_note(r > 0 ? "QUICK LOADED" : r < 0 ? "NO QUICK SAVE YET" : "LOAD FAILED"); }
         /* the buttons as set on the menu's SETTINGS page; while L is held, X and Y are the quick save and load */
-        u32 game = held; if (held & KEY_L) game &= ~(u32)(KEY_X | KEY_Y);
+        u32 game = held & ~eat; if (held & KEY_L) game &= ~(u32)(KEY_X | KEY_Y);
         unsigned pad = 0;
         if (game & KEY3[link_key(ACT_A)]) pad |= BTN(8);
         if (game & KEY3[link_key(ACT_B)]) pad |= BTN(0);
         if (game & KEY3[link_key(ACT_START)]) pad |= BTN(3);
         if (game & KEY3[link_key(ACT_SELECT)]) pad |= BTN(2);
-        if (held & KEY_DUP) pad |= BTN(4);
-        if (held & KEY_DDOWN) pad |= BTN(5);
-        if (held & KEY_DLEFT) pad |= BTN(6);
-        if (held & KEY_DRIGHT) pad |= BTN(7);
+        const u32 cp = link_cpad(-1) ? game : 0;                   /* 0.19: the Circle Pad moves too (SETTINGS > CIRCLE PAD) */
+        if ((game & KEY_DUP) || (cp & KEY_CPAD_UP)) pad |= BTN(4);
+        if ((game & KEY_DDOWN) || (cp & KEY_CPAD_DOWN)) pad |= BTN(5);
+        if ((game & KEY_DLEFT) || (cp & KEY_CPAD_LEFT)) pad |= BTN(6);
+        if ((game & KEY_DRIGHT) || (cp & KEY_CPAD_RIGHT)) pad |= BTN(7);
         int tapX = -1, tapY = -1, ff = (game & KEY3[link_key(ACT_FF)]) != 0, dragX = 0, dragY = 0;
         /* touch: a tap acts on release when the stylus didn't move; moving it drags (the map pans) */
         static int tDown, tX0, tY0, tLX, tLY, tDrag;
@@ -309,8 +392,8 @@ int main(int argc, char **argv) {
 #ifdef CTR_TEST
         {   /* test build only (native/ctr/test): Game Boy buttons, taps, drags and fast-forward by frame, because an
                emulator's input can't be driven headless. TEST_SCRIPT entries:
-               { frame, frames, pad bits, tap x, tap y, ff, drag dx per frame, drag dy per frame } */
-            static const struct { int at, len; unsigned pad; int tx, ty, ff, dx, dy; } S[] = { TEST_SCRIPT };
+               { frame, frames, pad bits, tap x, tap y, ff, drag dx per frame, drag dy per frame, 3DS keys (0.26, above) } */
+            static const struct { int at, len; unsigned pad; int tx, ty, ff, dx, dy; u32 k3; } S[] = { TEST_SCRIPT };
             for (size_t i = 0; i < sizeof S / sizeof S[0]; i++) {
                 if (frame < S[i].at || frame >= S[i].at + S[i].len) continue;
                 pad |= S[i].pad; ff |= S[i].ff; dragX += S[i].dx; dragY += S[i].dy;
@@ -320,19 +403,30 @@ int main(int argc, char **argv) {
 #endif
         static int menuOpen;
         if (menuOpen) {                                            /* the gear's menu: the game waits */
-            static char msg[32];
+            menu.ms = (u32)osGetTime(); menu.now = (int64_t)time(NULL);
             int act = tapX >= 0 ? link_menu_tap(tapX, tapY, &menu) : MENU_NONE;
             if (link_menu_listening() >= 0) {                      /* SETTINGS: the next button pressed is the new one */
                 for (int k = 0; k < KEY3_N; k++) if (down & KEY3[k]) { link_menu_bind(k); savePrefs(); act = MENU_REDRAW; break; }
             } else if (down & (KEY_B | KEY_START)) act = link_menu_back() ? MENU_REDRAW : MENU_RESUME;
+            else if (act == MENU_NONE) {                           /* 0.26: the D-pad (and Circle Pad) moves, A presses */
+                const u32 cpd = link_cpad(-1) ? down : 0;
+                if (down & KEY_A) act = link_menu_key(MKEY_A, &menu);
+                else if ((down & KEY_DUP) || (cpd & KEY_CPAD_UP)) act = link_menu_key(MKEY_UP, &menu);
+                else if ((down & KEY_DDOWN) || (cpd & KEY_CPAD_DOWN)) act = link_menu_key(MKEY_DOWN, &menu);
+                else if ((down & KEY_DLEFT) || (cpd & KEY_CPAD_LEFT)) act = link_menu_key(MKEY_LEFT, &menu);
+                else if ((down & KEY_DRIGHT) || (cpd & KEY_CPAD_RIGHT)) act = link_menu_key(MKEY_RIGHT, &menu);
+            }
+            if (act == MENU_NONE) act = link_menu_poll(&menu);     /* a SURE? that ran out */
             if (act == MENU_REDRAW) savePrefs();
             if (act == MENU_QUIT) break;
-            if (act >= MENU_LOAD) {
-                if (loadState(act - MENU_LOAD)) menuOpen = 0;
-                else { snprintf(msg, sizeof msg, "COULD NOT LOAD SLOT %d", act - MENU_LOAD + 1); menu.msg = msg; }
-            } else if (act >= MENU_SAVE) {
-                int ok = saveState(act - MENU_SAVE, link_place(&in));
-                snprintf(msg, sizeof msg, ok ? "SAVED TO SLOT %d" : "COULD NOT SAVE SLOT %d", act - MENU_SAVE + 1); menu.msg = msg;
+            if (act >= MENU_LOAD) {                                /* asked twice (linkscr.c): loads, and the game goes on */
+                int ok = slots_load(act - MENU_LOAD);
+                link_menu_done(act, ok);
+                if (ok) { menuOpen = 0; eat = held; }
+                else act = MENU_REDRAW;
+            } else if (act >= MENU_SAVE) {                         /* an empty slot, or asked twice: the page stays */
+                link_menu_done(act, slots_save(act - MENU_SAVE, link_place(&in), (int64_t)time(NULL)));
+                slots_read(&menu);
             } else if (act == MENU_BORDERS) {
                 if (!link_borders(!link_borders(-1))) clearTop();     /* off: plain black around the game */
                 borderCopies = 0; savePrefs();
@@ -342,7 +436,9 @@ int main(int argc, char **argv) {
                 link_frameskip(!link_frameskip(-1)); savePrefs();
             } else if (act == MENU_WIDE) {
                 link_wide(!link_wide(-1)); applySpeed(n3ds); savePrefs();
-            } else if (act == MENU_RESUME) menuOpen = 0;
+            } else if (act == MENU_CPAD) {
+                link_cpad(!link_cpad(-1)); savePrefs();
+            } else if (act == MENU_RESUME) { menuOpen = 0; eat = held; }
             if (!menuOpen) { in.buttons = 0; link_draw(link, &in); drawBottom(link); }
             else if (act != MENU_NONE) { link_menu_draw(link, &menu); drawBottom(link); }
             frame++;
@@ -356,7 +452,11 @@ int main(int argc, char **argv) {
             if (item >= 0) gb_poke(0xCA84, item);                  /* equip as the game's inventory does */
             saveHall();                                            /* SAVE on the ending card */
             if (item == LINK_TAP_MENU) {
-                menuOpen = 1; readSlots(); menu.msg = NULL; menu.fps = in.fps; savePrefs();
+                /* the picture saves get (0.26): the game's last frame, whole and in its shape (WIDE VIEW's too), taken now;
+                   the menu is on the bottom screen and the game waits, so it never shows the menu */
+                { int pw, ph, fr; const uint16_t *p = gb_frame(&pw, &ph, &fr); menu.shapeW = slots_grab(p, pw, ph); }
+                slots_read(&menu); menu.fps = in.fps; menu.ms = (u32)osGetTime(); menu.now = (int64_t)time(NULL);
+                menuOpen = 1; savePrefs();
                 link_menu_draw(link, &menu); drawBottom(link);
                 frame++;
                 gfxFlushBuffers(); gfxSwapBuffers(); gspWaitForVBlank();
@@ -381,6 +481,9 @@ int main(int argc, char **argv) {
             gb_run(); frames++;
             int n = gb_audio(snd, 16384);
             if (!ff) soundPush(snd, n);
+#if defined(CTR_TEST) && defined(TEST_LOG_N)
+            testAudio(snd, n, frame);
+#endif
         }
         u64 t1 = svcGetSystemTick();
         link_work(&in);                                            /* inventory icons; a new room's map, a slice a frame */
@@ -390,27 +493,55 @@ int main(int argc, char **argv) {
         static int shownW = 160, topClears;
         if (pic && w != shownW) {
             shownW = w;
-            if (w > 160 || !link_borders(-1)) topClears = 2; else borderCopies = 2;
+            if (w > 160 || !link_borders(-1)) topClears = 2;
+            else { if (!borderFbOk) { link_border(border, &in); rotateBorder(border); } borderCopies = 2; }   /* ready (0.24), see below */
         }
         if (shownW > 160) borderCopies = 0;
         if (topClears) { memset(gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), 0, 400 * 240 * 2); topClears--; }
-        if (borderCopies) { drawBorder(border); borderCopies--; }  /* both of the top screen's buffers get it */
+        if (borderCopies) { drawBorder(); borderCopies--; }        /* both of the top screen's buffers get it */
+        const int black = pic && w > 160 && oneColour(pic, w * h);  /* between areas, WIDE VIEW on */
         if (pic) drawTop(pic, w, h);
         u64 t3 = svcGetSystemTick();
 
-        if (++frame % 10 == 0) {                                   /* the Link screen: 6 times a second */
+        /* the Link screen, 6 times a second. 0.19: a redraw due on a frame whose Game Boy part ran long (NO SLOWDOWN's
+           busy frames) waits for a lighter one, up to 4 frames, so the two don't add up to a missed refresh. The top
+           screen's border is checked on its own frame between, and not while WIDE VIEW covers it. */
+        static int linkDue, linkWait;
+        static double avgLink = SYSCLOCK_ARM11 / 1000.0 * 3;      /* ticks a redraw takes, running average */
+        int linkNow = dragX || dragY || (pad & BTN(2));            /* follow the stylus, catch Select taps */
+        if (++frame % 10 == 0) linkDue = 1;
+        if (linkDue && !linkNow)
+            linkNow = ff || (double)(t3 - t0) + avgLink + SYSCLOCK_ARM11 / 1000.0 < runs * (SYSCLOCK_ARM11 / SCREEN_HZ) || ++linkWait > 4;
+        if (linkNow) {
+            u64 l0 = svcGetSystemTick();
             in.buttons = pad;
-            if (link_draw(link, &in)) drawBottom(link);
-            if (link_borders(-1) && link_border(border, &in)) borderCopies = 2;   /* when the area, day/night or HUD changed */
-        } else if (dragX || dragY) { in.buttons = pad; if (link_draw(link, &in)) drawBottom(link); }   /* follow the stylus */ else if (pad & BTN(2)) { in.buttons = pad; if (link_draw(link, &in)) drawBottom(link); }   /* catch Select taps */
-        if (frame % 600 == 0) {
-            gb_sram_save(SRM, 0);                                  /* battery save: written only when it changed */
+            if (link_draw(link, &in)) { drawBottom(link); avgLink += ((double)(svcGetSystemTick() - l0) - avgLink) / 8; }
+            linkDue = 0; linkWait = 0;
+        }
+        /* the border picture, made again when the area, day/night or HUD changed (link_border is 0 otherwise). 0.19: not while WIDE VIEW
+           covers it, except (0.24) in the one-colour frames between areas: on the first and then every 10th, so the one-screen room or the menu
+           that follows shows it ready, without a missed refresh. Where it's shown, it waits (at most 30 frames) for a frame with time left. */
+        static int borderDue, borderWait, blackRun;
+        static double avgBorder = SYSCLOCK_ARM11 / 1000.0 * 3;    /* ticks making it takes, running average */
+        blackRun = black ? blackRun + 1 : 0;
+        if (link_borders(-1) && (black ? blackRun == 1 || frame % 10 == 5 : shownW <= 160 && frame % 10 == 5)) borderDue = 1;
+        if (borderDue && (black || (double)(svcGetSystemTick() - t0) + avgBorder < runs * (SYSCLOCK_ARM11 / SCREEN_HZ) || ++borderWait > 30)) {
+            borderDue = borderWait = 0;
+            u64 b0 = svcGetSystemTick();
+            if (link_border(border, &in)) {
+                rotateBorder(border);
+                avgBorder += ((double)(svcGetSystemTick() - b0) - avgBorder) / 4;
+                if (shownW <= 160) borderCopies = 2;
+            }
+        }
+        if (frame % 600 == 0) {                                    /* every 10 s, written by the worker thread */
+            saveSram();                                            /* battery save: only when it changed */
             size_t n = link_monsters_save(monBuf, sizeof monBuf);  /* newly met monsters */
-            if (n) { FILE *f = fopen(MONS, "wb"); if (f) { fwrite(monBuf, 1, n, f); fclose(f); } }
+            if (n) saveQueue(SAVE_MONS, monBuf, n);
             savePrefs();                                           /* the STATS counts */
         }
         u64 t4 = svcGetSystemTick();
-        gfxFlushBuffers();
+        flushScreens();
         gfxSwapBuffers();
         u64 t5 = svcGetSystemTick();
         /* the timing for the menu (0.12): sums over a second, shown as the average in tenths of a ms */
@@ -430,14 +561,42 @@ int main(int argc, char **argv) {
         }
 #ifdef CTR_TEST
         in.fps = frame * 10 + (pad ? 1 : 0);                        /* test build: frame count, last digit = buttons sent */
+#ifdef TEST_LOG_N
+        {   /* test build: each loop's parts in ticks for TEST_LOG_N loops from frame TEST_LOG_AT, then timing.csv next to
+               the ROM. period = this loop's start to the last one's (two refreshes = a missed one) */
+            static u32 L[TEST_LOG_N][9]; static u64 prevT0;
+            const int k = frame - TEST_LOG_AT;
+            if (k >= 0 && k < TEST_LOG_N) {
+                u32 *e = L[k]; e[0] = runs; e[1] = t1 - t0; e[2] = t2 - t1; e[3] = t3 - t2; e[4] = t4 - t3; e[5] = t5 - t4;
+                e[6] = prevT0 ? (u32)(t0 - prevT0) : 0;
+                int one = 1; if (pic) for (int i = 1; one && i < w * h; i++) one = pic[i] == pic[0];   /* 0.24: the picture's width, one colour? */
+                e[7] = (u32)w; e[8] = (u32)one;
+            } else if (k == TEST_LOG_N) {
+                char p[340];
+                snprintf(p, sizeof p, "%s/audio.raw", ROMDIR);
+                FILE *a = tAud ? fopen(p, "wb") : NULL; if (a) { fwrite(tAud, 2, tAudN, a); fclose(a); }
+                snprintf(p, sizeof p, "%s/timing.csv", ROMDIR);
+                FILE *f = fopen(p, "w");
+                if (f) {
+                    fprintf(f, "frame,runs,gb,work,top,link,flush,period,w,one\n");
+                    for (int i = 0; i < TEST_LOG_N; i++)
+                        fprintf(f, "%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n", TEST_LOG_AT + i, (unsigned long)L[i][0], (unsigned long)L[i][1],
+                                (unsigned long)L[i][2], (unsigned long)L[i][3], (unsigned long)L[i][4], (unsigned long)L[i][5], (unsigned long)L[i][6],
+                                (unsigned long)L[i][7], (unsigned long)L[i][8]);
+                    fclose(f);
+                }
+            }
+            prevT0 = t0;
+        }
 #endif
-        (void)msgT;
+#endif
 
         gspWaitForVBlank();
     }
+    saveStop();                                                    /* the worker writes what's waiting and ends */
     gb_sram_save(SRM, 1);
-    savePrefs();
-    { size_t n = link_monsters_save(monBuf, sizeof monBuf); if (n) { FILE *f = fopen(MONS, "wb"); if (f) { fwrite(monBuf, 1, n, f); fclose(f); } } }
+    savePrefs();                                                   /* no worker now: written here */
+    { size_t n = link_monsters_save(monBuf, sizeof monBuf); if (n) putFile(SAVE_MONS, monBuf, n); }
     if (haveSound) ndspExit();
     gb_unload();
     gfxExit();

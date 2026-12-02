@@ -38,7 +38,14 @@
     [[142], 'CROW', 'MENS DESERT', 'D8:6829'], [[192], 'GARY', 'TWINKLE PALACE', 'D0:7589'],
     [[204], 'BOB', 'TWINKLE PALACE', 'DC:7BD9'], [[211, 212], 'FLYING TINKERBAT', "RISKY'S ISLAND", 'E0:48D6'],
     [[208], 'STEAM TINKERBAT', "RISKY'S ISLAND", 'E0:4219'], [[209], 'TINKER STACK', "RISKY'S ISLAND", 'E0:50D2'],
-    [[172, 215], 'TINKERBAT', "SCUTTLE DOCKS, RISKY'S ISLAND", '7D:4DC8'], [[31, 220], 'RISKY BOOTS', "RISKY'S ISLAND", '5F:6BFB']];
+    // Risky Boots: only her fight in the hideout (type 220, bank 16). Type 31 (bank 0C) is her in the Dribble Fountain
+    // scenes, and lit her up long before any fight (Link 0.14 / 0.47)
+    [[172, 215], 'TINKERBAT', "SCUTTLE DOCKS, RISKY'S ISLAND", '7D:4DC8'], [[220], 'RISKY BOOTS', "RISKY'S ISLAND", '5F:6BFB'],
+    // 0.46: Dribble Fountain's, missed by the sweeps (its warp lands in the opening talk). Found in the labyrinth's object lists
+    // (map 50:4A); enemies because their scripts call the drop routine (0E:5717 / 0E:5723) like every other enemy's.
+    // At the end so the saved list's indices stay put.
+    [[26], 'EYE BUBBLE', 'DRIBBLE FOUNTAIN', '55:51DD'], [[27], 'MERMAN', 'DRIBBLE FOUNTAIN', '55:78FD'],
+    [[28], 'WATER SPIRIT', 'DRIBBLE FOUNTAIN', '57:665D'], [[29], 'SEA URCHIN', 'DRIBBLE FOUNTAIN', '63:6E79']];
   var byType = {}, typeTable = null, store = null, KEY = 'sd.mon2';
   function load() { if (store) return store; try { store = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { store = {}; } return store; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }

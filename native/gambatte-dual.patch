@@ -14,8 +14,165 @@ index 7e5c43b..af5234d 100644
  #endif
  
  private:
+diff --git a/libgambatte/libretro/blipper.c b/libgambatte/libretro/blipper.c
+index 3f5eb67..e8bffe4 100644
+--- a/libgambatte/libretro/blipper.c
++++ b/libgambatte/libretro/blipper.c
+@@ -45,6 +45,14 @@
+ 
+ #include <stdlib.h>
+ #include <string.h>
++#include <stdint.h>
++
++#if defined(__ARM_FEATURE_DSP) && !defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++#include <arm_acle.h>
++#define BLIPPER_ARM_DSP 1
++#else
++#define BLIPPER_ARM_DSP 0
++#endif
+ 
+ struct blipper
+ {
+@@ -58,6 +66,7 @@ struct blipper
+    unsigned phases;
+    unsigned phases_log2;
+    unsigned taps;
++   int fast32;   /* 32 taps from a 4-byte aligned bank: blipper_push_delta_32 */
+ 
+    blipper_long_sample_t integrator;
+    blipper_sample_t last_sample;
+@@ -137,6 +146,7 @@ blipper_t *blipper_new(unsigned taps, double cutoff, double beta,
+    blip->phases_log2 = log2_int(decimation);
+    blip->taps        = taps;
+    blip->filter_bank = filter_bank;
++   blip->fast32      = taps == 32 && !((uintptr_t)filter_bank & 3);
+ 
+    blip->output_buffer = (blipper_long_sample_t*)calloc(buffer_samples + blip->taps,
+          sizeof(*blip->output_buffer));
+@@ -173,6 +183,106 @@ void blipper_push_delta(blipper_t *blip, blipper_long_sample_t delta, unsigned c
+    blip->output_avail = target_output;
+ }
+ 
++/* blipper_push_delta for the libretro core's 32 taps (Shantae Dual 3DS 0.19): the same sums, unrolled. A delta that
++ * fits in 16 bits (nearly all of them) is a 16 x 16 multiply, which 32-bit ARM's DSP instructions (SMLABB, SMLATB) do
++ * for two filter taps from one 32-bit load. The products and sums are the same integers, so the output is unchanged. */
++static inline void blipper_push_delta_32(blipper_t *blip, blipper_long_sample_t delta, unsigned clocks_step)
++{
++   unsigned target_output, filter_phase;
++   const blipper_sample_t *response;
++   blipper_long_sample_t *target;
++   int i;
++
++   blip->phase += clocks_step;
++
++   target_output = (blip->phase + blip->phases - 1) >> blip->phases_log2;
++
++   filter_phase = (target_output << blip->phases_log2) - blip->phase;
++   response = blip->filter_bank + 32 * filter_phase;
++
++   target = blip->output_buffer + target_output;
++
++#if BLIPPER_ARM_DSP
++   if (delta == (int16_t)delta)
++   {
++      const char *r = (const char *)__builtin_assume_aligned(response, 4);
++#pragma GCC unroll 16
++      for (i = 0; i < 16; i++)
++      {
++         int32_t w;
++         memcpy(&w, r + 4 * i, 4);
++         target[2 * i]     = __smlabb(w, delta, target[2 * i]);
++         target[2 * i + 1] = __smlatb(w, delta, target[2 * i + 1]);
++      }
++   }
++   else
++#endif
++   {
++#pragma GCC unroll 32
++      for (i = 0; i < 32; i++)
++         target[i] += delta * response[i];
++   }
++
++   blip->output_avail = target_output;
++}
++
++void blipper_push_frames(blipper_t *left, blipper_t *right, const uint32_t *frames, unsigned count)
++{
++   blipper_sample_t last_l = left->last_sample, last_r = right->last_sample;
++   uint32_t last = (uint32_t)(uint16_t)last_l | (uint32_t)(uint16_t)last_r << 16;
++   unsigned skip_l = 0, skip_r = 0, s = 0;
++
++   while (s < count)
++   {
++      unsigned run = s;
++      /* unchanged frames four at a time (most of them are), then one at a time */
++      while (s + 4 <= count && frames[s] == last && frames[s + 1] == last && frames[s + 2] == last && frames[s + 3] == last)
++         s += 4;
++      while (s < count && frames[s] == last)
++         s++;
++      run = s - run;
++      skip_l += run;
++      skip_r += run;
++      if (s == count)
++         break;
++
++      {
++         uint32_t v = frames[s++];
++         blipper_sample_t l = (blipper_sample_t)(uint16_t)v, r = (blipper_sample_t)(uint16_t)(v >> 16);
++         if (l != last_l)
++         {
++            if (left->fast32)
++               blipper_push_delta_32(left, (blipper_long_sample_t)l - (blipper_long_sample_t)last_l, skip_l + 1);
++            else
++               blipper_push_delta(left, (blipper_long_sample_t)l - (blipper_long_sample_t)last_l, skip_l + 1);
++            skip_l = 0;
++            last_l = l;
++         }
++         else
++            skip_l++;
++         if (r != last_r)
++         {
++            if (right->fast32)
++               blipper_push_delta_32(right, (blipper_long_sample_t)r - (blipper_long_sample_t)last_r, skip_r + 1);
++            else
++               blipper_push_delta(right, (blipper_long_sample_t)r - (blipper_long_sample_t)last_r, skip_r + 1);
++            skip_r = 0;
++            last_r = r;
++         }
++         else
++            skip_r++;
++         last = v;
++      }
++   }
++
++   left->phase += skip_l;
++   left->output_avail = (left->phase + left->phases - 1) >> left->phases_log2;
++   left->last_sample = last_l;
++   right->phase += skip_r;
++   right->output_avail = (right->phase + right->phases - 1) >> right->phases_log2;
++   right->last_sample = last_r;
++}
++
+ void blipper_push_samples(blipper_t *blip, const blipper_sample_t *data,
+       unsigned samples, unsigned stride)
+ {
+diff --git a/libgambatte/libretro/blipper.h b/libgambatte/libretro/blipper.h
+index 0d2b7ac..175611a 100644
+--- a/libgambatte/libretro/blipper.h
++++ b/libgambatte/libretro/blipper.h
+@@ -113,6 +113,10 @@ void blipper_push_delta(blipper_t *blip, blipper_long_sample_t delta, unsigned c
+  * This can be used to push interleaved stereo data to two independent
+  * blippers.
+  */
++/* Dual: a stereo buffer in one pass, frames of 32 bits with the left sample in the low half (little-endian int16 pairs).
++ * Same result as blipper_push_samples on each channel with stride 2, but runs where neither channel changes cost one compare. */
++void blipper_push_frames(blipper_t *left, blipper_t *right, const uint32_t *frames, unsigned count);
++
+ void blipper_push_samples(blipper_t *blip, const blipper_sample_t *delta,
+       unsigned samples, unsigned stride);
+ 
 diff --git a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
-index 15b042c..1a10b24 100644
+index 15b042c..61a07d6 100644
 --- a/libgambatte/libretro/libretro.cpp
 +++ b/libgambatte/libretro/libretro.cpp
 @@ -32,8 +32,8 @@
@@ -37,7 +194,21 @@ index 15b042c..1a10b24 100644
  
  static bool libretro_supports_option_categories = false;
  static bool libretro_supports_bitmasks          = false;
-@@ -2959,6 +2960,9 @@ void retro_run()
+@@ -305,8 +306,13 @@ static void blipper_renderaudio(const int16_t *samples, unsigned frames)
+    if (!frames)
+       return;
+ 
++#ifndef WORDS_BIGENDIAN
++   /* Dual: both channels in one pass (the buffer is sound_buf.u32 seen as int16 pairs) */
++   blipper_push_frames(resampler_l, resampler_r, (const uint32_t *)samples, frames);
++#else
+    blipper_push_samples(resampler_l, samples + 0, frames, 2);
+    blipper_push_samples(resampler_r, samples + 1, frames, 2);
++#endif
+ }
+ 
+ static void audio_resampler_deinit(void)
+@@ -2959,6 +2965,9 @@ void retro_run()
     while (gb2.runFor(video_buf + GB_SCREEN_WIDTH, VIDEO_PITCH, sound_buf.u32, samples) == -1) {}
  #endif
  

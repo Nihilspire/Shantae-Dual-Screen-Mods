@@ -380,10 +380,15 @@
       for (var sx = r.x >> 8; sx < Math.min(32, (r.x + r.w + 255) >> 8); sx++)
         if (cellDef(N, R, sx * 256 + 8, sy * 256 + 8)) { minX = Math.min(minX, sx); minY = Math.min(minY, sy); maxX = Math.max(maxX, sx); maxY = Math.max(maxY, sy); }
     if (maxX < 0) return { x: r.x, y: r.y, w: Math.min(r.w, 8192), h: Math.min(r.h, 8192) };   // (camera limits read mid-load can be anything)
-    // big open regions: keep a window of at most 8 x 8 screens around Shantae
+    // big open regions: keep a window of at most 7 x 7 screens around Shantae (Link 0.18; it was 9 x 9, which only fitted
+    // the memory budget at half detail). Around the camera instead when her saved position isn't on screen: in Risky's
+    // Hideout $CB43/$CB45 stay at 56,25 while the camera pans near screen 15,14, and a window around them missed the filled
+    // screens, came out with a negative size and render() threw on every update.
     var cx = V.px >> 8, cy = V.py >> 8;
-    minX = Math.max(minX, cx - 4); maxX = Math.min(maxX, cx + 4); minY = Math.max(minY, cy - 4); maxY = Math.min(maxY, cy + 4);
-    return { x: minX * 256, y: minY * 256, w: (maxX - minX + 1) * 256, h: (maxY - minY + 1) * 256 };
+    if (Math.abs(V.px - V.camX - 80) > 256 || Math.abs(V.py - V.camY - 72) > 256) { cx = (V.camX + 80) >> 8; cy = (V.camY + 72) >> 8; }
+    var x0 = Math.max(minX, cx - 3), x1 = Math.min(maxX, cx + 3), y0 = Math.max(minY, cy - 3), y1 = Math.min(maxY, cy + 3);
+    if (x0 > x1 || y0 > y1) { x0 = minX; x1 = Math.min(maxX, minX + 6); y0 = minY; y1 = Math.min(maxY, minY + 6); }   // still none: the first filled screens
+    return { x: x0 * 256, y: y0 * 256, w: (x1 - x0 + 1) * 256, h: (y1 - y0 + 1) * 256 };
   }
 
   var lutNow = null, lutNowSig = '', lutSince = 0, curPk = '', romKey = '', queue = [], queueRegion = '', lastPrefetch = 0, lastVid = '', pending = null, badN = 0, dbg = '', lastCheck = 0;
@@ -399,7 +404,7 @@
   /** Shown picture from a stored one, with what's in the room: objects, the labyrinth exit, the town. */
   function show(N, e, pk, ctx) {
     var V = ctx.V, rm = ctx.rm, rect = e.rect;
-    img = { idx: e.idx, W: e.W, H: e.H, s: e.s, rect: rect, key: ctx.key, pk: pk, lut: e.lut, entry: e, cv: null };
+    img = { idx: e.idx, W: e.W, H: e.H, s: e.s, rect: rect, key: ctx.key, pk: pk, lut: e.lut, entry: e, cv: null, open: !!ctx.open };
     img.mark = ctx.host ? { x: V.x, y: V.y, w: V.w, h: V.h } : null;
     img.objs = roomObjects(N, V, rect);
     if (rm && rm.lab && rm.lab.exit) {                                  // where the labyrinth's way out is
@@ -485,8 +490,8 @@
     if (W && W.alone && W.alone(V.tb, V.th)) list = [];          // story-scene regions: just this room (0.23)
     // The camera limits can be one part of a bigger room (the overworld's areas): then show the whole room, part marked.
     var host = hostOf(list, { x: V.x, y: V.y, w: V.w, h: V.h });
-    var rect = clampRoom(N, V, host || { x: V.x, y: V.y, w: V.w, h: V.h }), pk = picKey(R, rect);
-    var ctx = { V: V, rm: rm, street: street, host: host, key: key };
+    var whole = host || { x: V.x, y: V.y, w: V.w, h: V.h }, rect = clampRoom(N, V, whole), pk = picKey(R, rect);
+    var ctx = { V: V, rm: rm, street: street, host: host, key: key, open: whole.w >= 8000 || whole.h >= 8000 };   // open: a window of a whole region
     curPk = pk;
     // 1. a room drawn before shows at once (memory, else IndexedDB: arrives a moment later)
     if (!img || img.pk !== pk) {
@@ -526,9 +531,11 @@
         return;
       }
       var T0 = new Tiles(snap);
-      if (!have && !(img && img.pk === pk) && rect.w * rect.h > 1.5e6) {   // big new room: the screens around the camera first
-        var px0 = Math.max(rect.x, (V.camX - 512) & ~15), py0 = Math.max(rect.y, (V.camY - 384) & ~15);
-        var part = render(N, R, T0, { x: px0, y: py0, w: Math.min(rect.x + rect.w, V.camX + 672) - px0, h: Math.min(rect.y + rect.h, V.camY + 512) - py0 });
+      if (!(rect.w > 0 && rect.h > 0)) { status = 'READING THE MAP...'; return; }   // never draw an empty rectangle
+      var px0 = Math.max(rect.x, (V.camX - 512) & ~15), py0 = Math.max(rect.y, (V.camY - 384) & ~15);
+      var pr = { x: px0, y: py0, w: Math.min(rect.x + rect.w, V.camX + 672) - px0, h: Math.min(rect.y + rect.h, V.camY + 512) - py0 };
+      if (!have && !(img && img.pk === pk) && rect.w * rect.h > 1.5e6 && pr.w > 0 && pr.h > 0) {   // big new room: the screens around the camera first
+        var part = render(N, R, T0, pr);
         if (mostlyBlank(snap, part.tl)) return;
         part.lut = null; ctx.lut = L; show(N, part, pk, ctx); img.part = true;
         return;
@@ -557,6 +564,7 @@
       overview.rooms.forEach(function (r) { bx = Math.min(bx, r.x); by = Math.min(by, r.y); ex = Math.max(ex, r.x + r.w); ey = Math.max(ey, r.y + r.h); });
       var area = { x: bx & ~255, y: by & ~255, w: ((ex + 255) & ~255) - (bx & ~255), h: ((ey + 255) & ~255) - (by & ~255) }, ok = 'ov:' + picKey(R, area);
       var oe = memGet(ok);
+      if (!(area.w > 0 && area.h > 0)) return;                          // no rooms listed: nothing to draw
       if (!oe && !dbGet(ok, function (e3) { if (e3) memPut(ok, e3); }) && !loading[ok] && !stored[ok]) {
         oe = render(N, R, T, area); oe.lut = L; memPut(ok, oe); dbPut(ok, oe);
       }
@@ -565,7 +573,7 @@
     }
     if (queueRegion === region && queue.length && now - lastPrefetch > 300) {
       var r = queue.shift(), k3 = picKey(R, r);
-      if (!memGet(k3) && !stored[k3]) { var pre = render(N, R, T, r); pre.lut = L; memPut(k3, pre); dbPut(k3, pre); lastPrefetch = now; }
+      if (r.w > 0 && r.h > 0 && !memGet(k3) && !stored[k3]) { var pre = render(N, R, T, r); pre.lut = L; memPut(k3, pre); dbPut(k3, pre); lastPrefetch = now; }
     }
   };
   /** The place's name for the panel title (room, town building, or a size when unnamed). */
@@ -591,10 +599,13 @@
     if (zoom === 0 && allC) { allC[0] -= w; allC[1] -= h; } else { panX -= w; panY -= h; panAt = Date.now(); }
     viewX = null;
   };
-  function viewport(rect, bw, bh, whole) {
+  function viewport(rect, bw, bh, whole, open) {
     var zW = bw / rect.w, zH = bh / rect.h, zFit = Math.min(zW, zH), z = zFit;
     if (!whole) {
       var zFill = Math.max(zFit, Math.min(Math.max(zW, zH), bw / 160, bh / 128));   // at least one game screen in view
+      // an open area's window is square, so filling the pane's width showed all of it at about 1/8 size, and fine
+      // patterns (Risky's Hideout's bricks) broke up into a grey dither (Link 0.18): about 2.5 screens around Shantae
+      if (open) zFill = Math.max(zFit, Math.min(bw / 400, bh / 288));
       z = zoom === 2 ? Math.min(zFill * 2, Math.max(zFill, bw / 100)) : zFill;
     }
     lastS = z;
@@ -637,7 +648,7 @@
     var topH = p.h;                                                       // 0.12: the map has the whole pane; text is on cards
     var street = false;                                                   // (0.12's whole-street view is gone: every level scrolls)
     var scroll = true;                                                    // room for the position bar under a scrolling view
-    var L = viewport(img.rect, p.w, topH - (scroll ? 5 : 0), street);   // town streets wrap: whole in the ALL view
+    var L = viewport(img.rect, p.w, topH - (scroll ? 5 : 0), street, img.open);   // town streets wrap: whole in the ALL view
     var big = L.s >= 0.9;                                                 // close enough: collectibles as the game's own icons
     var mw = Math.round(L.vw * L.s), mh = Math.round(L.vh * L.s);
     var bx = Math.round(p.x + (p.w - mw) / 2), by = p.y;
@@ -662,10 +673,14 @@
     }
     var left = { heart: 0, fly: 0, tal: 0, squid: 0 };
     var TD = img.town && vars && vars.townDoor;
+    var room = vars && root.ShantaeWorld ? ShantaeWorld.room(vars.tb, vars.th, vars.x, vars.y) : null;
+    var sideR = sideRect(p, by, room);                                 // Dual 0.59: labels keep out from under the side buttons
+    var clearX = function (x, y, w, h) { return x < sideR.x1 && x + w > sideR.x0 && y < sideR.y1 && y + h > sideR.y0 ? sideR.x1 + 2 : x; };
     (img.objs || []).forEach(function (o) {
       if (o.kind === 'genie' || o.kind === 'exit') {                    // labyrinth landmarks: G = Guardian Genie, EXIT = way out
         var lq = place(L, img.rect, bx, by, o.x, o.y), lt = o.kind === 'genie' ? 'G' : 'EXIT', ly = Math.round(lq[1]) - 4;
         var lx = Math.max(bx + 2, Math.min(bx + mw - lt.length * 8 - 2, Math.round(lq[0]) - lt.length * 4));   // keep the tag in view
+        lx = clearX(lx - 2, ly - 2, lt.length * 8 + 4, 12) + 2;
         ctx.fillStyle = '#000'; ctx.fillRect(lx - 2, ly - 2, lt.length * 8 + 4, 12);
         G.text(ctx, lt, lx, ly, o.kind === 'genie' ? C.gold : C.teal);
         return;
@@ -673,6 +688,7 @@
       if (o.kind === 'tdoor') {                                         // numbered badge over each door of the street
         var tq = place(L, img.rect, bx, by, o.x, o.y), lb = String(o.n), tx = Math.round(tq[0]) - lb.length * 4, tyy = Math.round(tq[1]) - 24;
         var on = TD === o.n, gate = img.town && o.n === img.town.t.gate;
+        tx = clearX(tx - 2, tyy - 2, lb.length * 8 + 4, 12) + 2;
         ctx.fillStyle = on ? C.gold : '#000'; ctx.fillRect(tx - 2, tyy - 2, lb.length * 8 + 4, 12);
         G.text(ctx, lb, tx, tyy, on ? '#000' : gate ? C.teal : C.white);
         return;
@@ -680,6 +696,7 @@
       if (o.kind === 'door') {
         var dq = place(L, img.rect, bx, by, o.x, o.y), dx = Math.round(dq[0]) - 4, dy = Math.round(dq[1]) - 8;
         var lab = o.inCave ? String(o.side) : String(o.cave);
+        dx = clearX(dx - 1, dy - 1, lab.length * 8 + 2, 10) + 1;
         ctx.fillStyle = '#000'; ctx.fillRect(dx - 1, dy - 1, lab.length * 8 + 2, 10);
         G.text(ctx, lab, dx, dy, C.teal);
         return;
@@ -723,7 +740,6 @@
       var zt = zoom ? 'x' + zoom : 'ALL'; ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(bx + mw - zt.length * 8 - 4, by, zt.length * 8 + 4, 11);
       G.text(ctx, zt, bx + mw - zt.length * 8 - 2, by + 2, C.gold);
     }
-    var room = vars && root.ShantaeWorld ? ShantaeWorld.room(vars.tb, vars.th, vars.x, vars.y) : null;
     if (img.pk !== curPk) {                                              // a new room on its first visit: being read
       ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(bx, by, mw, mapBox.h);
       G.textC(ctx, status || 'READING THE MAP...', bx + mw / 2, by + Math.round(mapBox.h / 2) - 4, C.lgrey);
@@ -741,6 +757,8 @@
   M.card = function (k) { card = card === k ? '' : k; };
   var night = false, nightLeft = 0;                                    // set by the page each tick (0.20 night notes)
   M.setNight = function (n, left) { night = !!n; nightLeft = left; };
+  var caravan = null;                                                  // shantae.js st.caravan, set each tick (Link 0.15)
+  M.setCaravan = function (c) { caravan = c || null; };
   M.cardOpen = function () { return card; };
   function counts() {
     var c = { heart: [0, 0], fly: [0, 0], squid: [0, 0], tal: [0, 0] };
@@ -748,11 +766,11 @@
     return c;
   }
   function wayList(room) {
-    var out = room && root.ShantaeWorld ? ShantaeWorld.links(room).map(function (l) { return [l[0], l[1]]; }) : [];
+    var out = room && root.ShantaeWorld ? ShantaeWorld.links(room, caravan).map(function (l) { return [l[0], l[1]]; }) : [];
     (img && img.pk === curPk ? img.objs || [] : []).forEach(function (o) { if (o.kind === 'genie') out.push(['G', 'GUARDIAN GENIE']); });
     return out;
   }
-  function sideButtons(ctx, p, y0, C, room) {
+  function sideList(room) {
     var bs = [], cnt = counts(), left = 0, total = 0;
     ['heart', 'fly', 'squid', 'tal'].forEach(function (k) { total += cnt[k][1]; left += cnt[k][1] - cnt[k][0]; });
     var ways = wayList(room).length;
@@ -762,6 +780,16 @@
     if (overview && overview.show && overview.img && img && img.pk === curPk) bs.push(['rooms', String(overview.rooms.length)]);
     // 0.24: the night card opens from the dusk/dawn timer in the panel title (link.js), not a side button
     bs.push(['signs', '']);
+    return bs;
+  }
+  /** The side buttons' column (Dual 0.59: the map's labels keep out from under it). */
+  function sideRect(p, y0, room) {
+    var h = 0;
+    sideList(room).forEach(function (b) { h += (b[1] ? 32 : 22) + 3; });
+    return { x0: p.x + 1, y0: y0 + 2, x1: p.x + 35, y1: y0 + 2 + h - 3 };
+  }
+  function sideButtons(ctx, p, y0, C, room) {
+    var bs = sideList(room);
     var out = [], y = y0 + 2, x = p.x + 1, w = 34;                     // 0.13: bigger, easier to see and tap
     bs.forEach(function (b) {
       var h = b[1] ? 32 : 22, on = card === b[0];
@@ -789,6 +817,24 @@
     }
   }
   var NAMES = { heart: 'HEART HOLDER', fly: 'FIREFLY', squid: 'BABY SQUID', tal: 'TALISMAN' };
+  /** The night card's Zombie Caravan rows (Link 0.15): the two areas its gates are between tonight, or, while a move is
+   *  due, the three spots it can move to (world.js W.caravan). fit = characters that fit on a row of the card. */
+  function caravanRows(rows, C, fit) {
+    var Wd = root.ShantaeWorld;
+    if (!Wd || !Wd.caravan || !caravan) {
+      rows.push({ segs: [['THE ZOMBIE CARAVAN ONLY', C.lgrey]] }); rows.push({ segs: [['APPEARS AT NIGHT', C.lgrey]] }); return;
+    }
+    var cw = Wd.caravan(caravan), t = 'ZOMBIE CARAVAN ' + (night ? 'TONIGHT' : 'AT NIGHT');
+    rows.push({ segs: [[t.length > fit ? t.substr(7) : t, C.teal]] });
+    if (cw.at) {
+      var P = Wd.CARAVAN[cw.at], a = 'BETWEEN ' + P[0];
+      rows.push({ segs: [[a.length > fit ? P[0] : a, C.white]] });
+      rows.push({ segs: [['AND ' + P[1], C.white]] });
+      return;
+    }
+    rows.push({ segs: [[fit < 22 ? 'MOVES TO ONE OF:' : 'IT MOVES: ONE OF THESE', C.lgrey]] });
+    for (var s = 1; s <= 4; s++) if (s !== cw.was) rows.push({ segs: [[' ' + Wd.CARAVAN_SHORT[s], C.white]] });
+  }
   /** The open card over the map, sized to its rows (cut at the map's bottom). Returns its box for the close tap. */
   function drawCard(ctx, p, y0, box, C, room, icon) {
     var x = p.x + 38, w = Math.min(p.w - 40, 216), rows = [], title = '', pic = null;
@@ -827,15 +873,18 @@
     } else if (card === 'night') {
       var fl = counts().fly, flLeft = fl[1] - fl[0], mm = Math.max(0, Math.round(nightLeft / 59.7275));
       var when = Math.floor(mm / 60) + ':' + (mm % 60 < 10 ? '0' : '') + (mm % 60);
+      // Link 0.15: shorter rows on a narrow card (fit < 26: the 16:9 layout beside the status column, 256-wide pages),
+      // which the long ones ran past; a 4:3 page keeps its rows
+      var fit = Math.floor((w - 8) / 8), nar = fit < 26;
       title = night ? 'IT IS NIGHT' : 'IT IS DAY';
       rows.push({ segs: [[night ? 'DAWN IN ' : 'NIGHT IN ', C.lgrey], [when, night ? C.gold : C.purple]] });
-      rows.push({ segs: [[night ? 'ENEMIES HAVE DOUBLE HEALTH' : 'AT NIGHT ENEMIES HAVE', night ? C.red : C.white]] });
+      rows.push({ segs: [[night ? (nar ? 'DOUBLE ENEMY HEALTH' : 'ENEMIES HAVE DOUBLE HEALTH') : 'AT NIGHT ENEMIES HAVE', night ? C.red : C.white]] });
       if (!night) rows.push({ segs: [['DOUBLE HEALTH', C.white]] });
-      if (fl[1]) rows.push({ segs: [[flLeft ? (night ? 'FIREFLIES OUT HERE: ' : 'FIREFLIES HERE AT NIGHT: ') + flLeft : 'ALL FIREFLIES HERE GOT', flLeft ? C.ink : C.green]] });
-      else rows.push({ segs: [['NO FIREFLIES IN THIS AREA', C.grey]] });
-      rows.push({ segs: [['THE ZOMBIE CARAVAN ONLY', C.lgrey]] });
-      rows.push({ segs: [['APPEARS AT NIGHT', C.lgrey]] });
-      if (!night && flLeft) rows.push({ segs: [['FIREFLIES DIM ON THE MAP', C.grey]] });
+      if (fl[1]) rows.push({ segs: [[flLeft ? (night ? 'FIREFLIES OUT HERE: ' : nar ? 'FIREFLIES AT NIGHT: ' : 'FIREFLIES HERE AT NIGHT: ') + flLeft
+                                            : nar ? 'ALL FIREFLIES GOT' : 'ALL FIREFLIES HERE GOT', flLeft ? C.ink : C.green]] });
+      else rows.push({ segs: [[nar ? 'NO FIREFLIES HERE' : 'NO FIREFLIES IN THIS AREA', C.grey]] });
+      caravanRows(rows, C, fit);
+      if (!night && flLeft) rows.push({ segs: [[nar ? 'FIREFLIES DIM ON MAP' : 'FIREFLIES DIM ON THE MAP', C.grey]] });
     } else if (card === 'rooms' && overview && overview.img) {
       title = 'ALL ROOMS HERE';
       pic = overview;

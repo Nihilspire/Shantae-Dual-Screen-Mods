@@ -138,7 +138,18 @@
   window.ShantaeIcons = { get: iconImage, keys: function () { return Object.keys(ICON_MAP); } };   // tests/icontest.py
 
   // ------------------------------------------------------------------ layout
+  // LINK BUTTONS (0.48, Dual's SETTINGS > SCREENS): for small screens, BIG 1.5 (LARGE) or 2 (LARGER) makes the tab bar
+  // that much taller with the gear, the note and FF as cells in it, the dance list's rows taller (over the whole page,
+  // dragged when they don't all fit), PROGRESS's views taller, and lets a small button take a tap just outside it.
+  // BIG 1 (NORMAL) draws as before. Dual answers N.buttons() (percent); elsewhere the page's own 'sd.buttons'.
+  var BIG = 1;
+  function readBig() {
+    var v = 100;
+    try { v = +(DUAL && N.buttons ? N.buttons() : load('sd.buttons', 100)); } catch (e) {}
+    BIG = v >= 200 ? 2 : v >= 150 ? 1.5 : 1;
+  }
   function resize() {
+    readBig();
     var r = innerWidth / Math.max(1, innerHeight);
     if (DUAL && N.panelOn && N.panelOn()) {                  // SINGLE SCREEN's panel: whole screen pixels per page pixel, so the font stays even
       var d = window.devicePixelRatio || 1, pw = Math.round(innerWidth * d), ph = Math.round(innerHeight * d);
@@ -150,7 +161,7 @@
       if (r >= 1.3) { H = 240; W = Math.round(240 * r); } else { W = 256; H = Math.round(256 / r); }
     }
     cv.width = W; cv.height = H; ctx.imageSmoothingEnabled = false;
-    var tabH = 16;
+    var tabH = Math.round(16 * BIG);
     layout.tabY = H - tabH;
     if (W >= 400) {                        // landscape: status always on the left, tabs on the right
       layout.side = { x: 4, y: 4, w: 168, h: H - 8 };
@@ -183,7 +194,7 @@
     trackStats(); readBoss(); readCredits();
     stage('monsters');
     if (st && window.ShantaeMonsters && N && N.rom) ShantaeMonsters.update(N, st);
-    if (st && window.ShantaeMap && ShantaeMap.setNight) ShantaeMap.setNight(st.night, ((st.night ? 0x10000 : 0x8000) - st.time) / 4);
+    if (st && window.ShantaeMap && ShantaeMap.setNight) { ShantaeMap.setNight(st.night, ((st.night ? 0x10000 : 0x8000) - st.time) / 4); if (ShantaeMap.setCaravan) ShantaeMap.setCaravan(st.caravan); }   // Link 0.15: the caravan
     stage('icons'); buildIcons();
     stage('map');
     if (window.ShantaeMap && (tab === 'world' && worldView === 'map' || tickN % 5 === 0)) ShantaeMap.update(N, !!st);   // every tick on the map; kept warm otherwise
@@ -196,6 +207,8 @@
   // ------------------------------------------------------------------ drawing helpers
   function pad(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
   function mmss(frames) { var s = Math.max(0, Math.round(frames / 59.7275)); return Math.floor(s / 60) + ':' + pad(s % 60, 2); }
+  /** Dual 0.59: s cut to n characters, a cut marked with "." as the map title's. */
+  function fit(s, n) { s = String(s); if (s.length <= n) return s; if (n < 2) return s.substr(0, Math.max(0, n)); return s.substr(0, n - 1).replace(/\s+$/, '') + '.'; }
   /** A framed panel with a title; extra = [text, colour] drawn after the title (the map's dusk/dawn timer). */
   function panel(x, y, w, h, title, extra) {
     // extra = [text, colour, icon(ctx, x, y) or null, tap fn or null]: drawn after the title (the map's dusk/dawn timer:
@@ -224,8 +237,8 @@
   // Select in play starts a dance, and the host calls onSelect(): the dance list pops up over the pane and closes once
   // Shantae moves (the dance ended, she transformed or warped), after 20 s, or on a tap. The note button by the gear
   // opens it by hand (closed by a tap). The DANCES tab is gone.
-  var dancePop = null;
-  window.onSelect = function () { if (!st || st.state !== 2) return; stats.dances++; statsDirty = true; dancePop = { t: Date.now(), x: st.x, y: st.y, map: st.map }; draw(); };
+  var dancePop = null, danceScroll = 0;                 // danceScroll: LINK BUTTONS, how far the list is dragged
+  window.onSelect = function () { if (!st || st.state !== 2) return; stats.dances++; statsDirty = true; dancePop = { t: Date.now(), x: st.x, y: st.y, map: st.map }; danceScroll = 0; draw(); };
   function danceTick() {
     if (!dancePop || dancePop.manual) return;
     var age = Date.now() - dancePop.t;
@@ -233,6 +246,14 @@
         (age > 600 && (Math.abs(st.x - dancePop.x) > 3 || Math.abs(st.y - dancePop.y) > 3))) dancePop = null;
   }
   function drawDancePop() {
+    if (BIG > 1) {                                       // LINK BUTTONS: over the whole page, so the taller rows fit
+      var bw = Math.min(W - 8, 320), bx = Math.round((W - bw) / 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+      var bp = panel(bx, 4, bw, H - 8, 'DANCES');
+      tap(0, 0, W, H, function () { dancePop = null; }, function (dx, dy) { danceScroll -= dy; });   // a tap closes it, a drag scrolls
+      drawDancesBig(bp);
+      return;
+    }
     var P = layout.pane, w = Math.min(P.w, 240), h = Math.min(P.h, 12 * 11 + 70), x = P.x + Math.round((P.w - w) / 2), y = P.y + 14;
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(P.x, P.y, P.w, P.h);
     var p = panel(x, y, w, h, 'DANCES');
@@ -254,30 +275,43 @@
     if (N.panelOn && N.panelOn() && N.panel) N.panel(false);   // SINGLE SCREEN: out of the way, to watch the dance
   }
   var NOTE = ['....####', '....#..#', '....#..#', '....#..#', '..###.##', '.####.##', '.####...', '..##....'];
-  function noteButton(x, y) {
-    var on = !!dancePop, bw = 16, bh = 12;
-    ctx.fillStyle = on ? C.sel : '#1a0c24'; ctx.fillRect(x, y, bw, bh);
-    if (on) { ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1); }
+  /** A cell of the tab bar, drawn as the tabs and FF are (LINK BUTTONS puts the note and the gear there). */
+  function barCell(x, y, w, h, on) {
+    ctx.fillStyle = on ? C.sel : '#1a0c24'; ctx.fillRect(x + 1, y, w - 2, h);
+    ctx.fillStyle = on ? C.gold : C.dred; ctx.fillRect(x + 1, y, w - 2, 1);
+  }
+  function noteButton(x, y, bw, bh, cell) {             // cell: LINK BUTTONS, a w x h tab-bar cell, the note at 2x
+    var on = !!dancePop, s = cell ? 2 : 1; bw = bw || 16; bh = bh || 12;
+    if (cell) barCell(x, y, bw, bh, on);
+    else {
+      ctx.fillStyle = on ? C.sel : '#1a0c24'; ctx.fillRect(x, y, bw, bh);
+      if (on) { ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1); }
+    }
     ctx.fillStyle = on ? C.gold : C.lgrey;
-    var gy = y + Math.floor((bh - 8) / 2);
-    NOTE.forEach(function (row, j) { for (var i = 0; i < 8; i++) if (row[i] === '#') ctx.fillRect(x + 4 + i, gy + j, 1, 1); });
-    tap(x - 2, y - 2, bw + 4, bh + 6, function () { dancePop = dancePop ? null : { t: Date.now(), manual: true }; });
+    var gx = cell ? x + Math.floor((bw - 8 * s) / 2) : x + 4, gy = y + Math.floor((bh - 8 * s) / 2);
+    NOTE.forEach(function (row, j) { for (var i = 0; i < 8; i++) if (row[i] === '#') ctx.fillRect(gx + i * s, gy + j * s, s, s); });
+    var fn = function () { dancePop = dancePop ? null : { t: Date.now(), manual: true }; danceScroll = 0; };
+    if (cell) tap(x, y, bw, bh, fn); else tap(x - 2, y - 2, bw + 4, bh + 6, fn);
   }
   /** OPTIONS as a gear at the panel's top right (0.14); tap again to go back to the tab you were on. */
   var GEAR = ['....##....', '.#.####.#.', '.########.', '..##..##..', '###....###', '###....###', '..##..##..', '.########.', '.#.####.#.', '....##....'];
   var lastTab = 'world';
-  function gearButton(x, y) {
-    var on = tab === 'options', bw = 16, bh = 12;
-    ctx.fillStyle = on ? C.sel : '#1a0c24'; ctx.fillRect(x, y, bw, bh);
-    if (on) { ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1); }
+  function gearButton(x, y, bw, bh, cell) {             // cell: LINK BUTTONS, a w x h cell, the gear at 2x
+    var on = tab === 'options', s = cell ? 2 : 1; bw = bw || 16; bh = bh || 12;
+    if (cell) barCell(x, y, bw, bh, on);
+    else {
+      ctx.fillStyle = on ? C.sel : '#1a0c24'; ctx.fillRect(x, y, bw, bh);
+      if (on) { ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1); }
+    }
     ctx.fillStyle = on ? C.gold : C.lgrey;
-    var gy = y + Math.floor((bh - 10) / 2);
-    GEAR.forEach(function (row, j) { for (var i = 0; i < 10; i++) if (row[i] === '#') ctx.fillRect(x + 3 + i, gy + j, 1, 1); });
-    tap(x - 4, y - 2, bw + 8, bh + 6, function () {
+    var gx = cell ? x + Math.floor((bw - 10 * s) / 2) : x + 3, gy = y + Math.floor((bh - 10 * s) / 2);
+    GEAR.forEach(function (row, j) { for (var i = 0; i < 10; i++) if (row[i] === '#') ctx.fillRect(gx + i * s, gy + j * s, s, s); });
+    var fn = function () {
       if (tab === 'options') tab = tabs.indexOf(lastTab) >= 0 ? lastTab : tabs[0];
       else { lastTab = tab; tab = 'options'; }
       save('sd.tab', tab);
-    });
+    };
+    if (cell) tap(x, y, bw, bh, fn); else tap(x - 4, y - 2, bw + 8, bh + 6, fn);
   }
   function heartsRow(x, y, cur, max, perRow) {
     var n = Math.ceil(max / 4);
@@ -389,6 +423,7 @@
       var ix = rx + (i % cols) * cw, iy = ry + Math.floor(i / cols) * ch, n = st.items[i], on = i === st.equipped && n > 0;
       if (on) { ctx.fillStyle = C.sel; ctx.fillRect(ix, iy, cw - 2, ch - 2); ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, cw - 3, ch - 3); }
       slotIcon('item' + i, n > 0, ix, iy, C.ink);
+      if (n && !side) { ctx.strokeStyle = on ? C.gold : C.lgrey; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 17.5, 17, 10); }   // Dual 0.59: narrow columns
       if (n) G.text(ctx, String(Math.min(99, n)), side ? ix + 19 : ix + 1, side ? iy + 5 : iy + 18, on ? C.gold : C.white);
       (function (idx, cnt) { tap(ix, iy, cw - 2, ch - 2, function () {
         if (!cnt) { itemMsg = 'NONE LEFT'; itemMsgT = tickN + 20; return; }
@@ -413,16 +448,16 @@
     if (ty + 8 <= p.y + p.h) {
       if (itemMsgT > tickN) G.text(ctx, itemMsg, tx, ty, C.red);
       else if (e >= 0) {
-        G.text(ctx, S.ITEMS[e].substr(0, maxc), tx, ty, C.gold);
-        if (ty + 18 <= p.y + p.h) G.text(ctx, S.ITEM_NOTE[e].toUpperCase().substr(0, maxc), tx, ty + 10, C.lgrey);
-      } else G.text(ctx, 'TAP AN ITEM TO EQUIP'.substr(0, maxc), tx, ty, C.grey);
+        G.text(ctx, fit(S.ITEMS[e], maxc), tx, ty, C.gold);
+        if (ty + 18 <= p.y + p.h) G.text(ctx, fit(S.ITEM_NOTE[e].toUpperCase(), maxc), tx, ty + 10, C.lgrey);
+      } else G.text(ctx, fit('TAP AN ITEM TO EQUIP', maxc), tx, ty, C.grey);
     }
     // below her, room permitting: what each gear piece she has lets her do
     y = Math.max(fy + 142, ty + 24);
     var mc = Math.floor(w / 8);
     S.GEAR.forEach(function (g, k) {
       if (!st.gear[k] || y + 8 > p.y + p.h) return;
-      G.text(ctx, (g[0] + ' ' + g[1].toUpperCase()).substr(0, mc), x, y, C.lgrey); y += 10;
+      G.text(ctx, fit(g[0] + ' ' + g[1].toUpperCase(), mc), x, y, C.lgrey); y += 10;
     });
   }
   function iconOrDot(key, have, x, y, col) {
@@ -451,12 +486,43 @@
     var n = st.dances.filter(Boolean).length;
     G.text(ctx, n + ' OF ' + (gba || st.dances[10] ? 11 : 10) + ' LEARNED', p.x, y + 4, C.gold);   // Tinkerbat shown once learned
   }
+  /** LINK BUTTONS: the dance list with rows BIG times as tall, each learned one a bar to tap. When they don't all fit, a
+   *  drag scrolls them (rows and the pop-up's background pass a drag on), and MORE BELOW / MORE ABOVE says so. */
+  function drawDancesBig(p) {
+    if (!st) return;
+    var y = p.y, gba = !(N && N.gbaMode) || N.gbaMode(), auto = canAutoDance(), busy = autoDance && Date.now() < autoDance.until;
+    var head = busy ? 'DANCING...' : auto ? 'TAP TO AUTOMATICALLY PERFORM:' : 'SELECT, THEN ON THE BEAT:';
+    if (head.length * 8 > p.w && auto && !busy) { G.text(ctx, 'TAP TO AUTOMATICALLY', p.x, y, C.lgrey); y += 10; head = 'PERFORM:'; }
+    G.text(ctx, head, p.x, y, busy ? C.gold : C.lgrey); y += 12;
+    var list = [];
+    S.DANCES.forEach(function (d, i) { if (!(i === 10 && !gba && !st.dances[10])) list.push(i); });
+    var rh = Math.round(11 * BIG), top = y, areaH = p.y + p.h - 12 - top, maxS = Math.max(0, list.length * rh - areaH);
+    danceScroll = Math.max(0, Math.min(danceScroll, maxS));
+    var scroll = maxS ? function (dx, dy) { danceScroll -= dy; } : null;
+    ctx.save(); ctx.beginPath(); ctx.rect(p.x - 2, top, p.w + 4, areaH); ctx.clip();
+    list.forEach(function (i, k) {
+      var d = S.DANCES[i], ry = top + k * rh - danceScroll, have = st.dances[i], on = busy && autoDance.i === i, can = auto && have && !busy;
+      if (ry + rh <= top || ry >= top + areaH) return;
+      if (on || can) { ctx.fillStyle = on ? C.sel : '#1a0c24'; ctx.fillRect(p.x - 2, ry + 1, p.w + 4, rh - 2); }
+      var ty = ry + Math.floor((rh - 8) / 2);
+      G.text(ctx, have ? d[0] : '?????', p.x, ty, on ? C.gold : have ? C.ink : C.grey);
+      var ax = p.x + Math.max(88, p.w - d[1].length * 9 - 2);
+      for (var q = 0; q < d[1].length; q++) arrow(ax + q * 9, ty, d[1][q], have ? C.white : '#4a3858');
+      var y0 = Math.max(ry, top), y1 = Math.min(ry + rh, top + areaH);     // only the part of the row that shows takes taps
+      if (can && y1 - y0 >= rh / 2) tap(p.x - 2, y0, p.w + 4, y1 - y0, function () { danceFor(i); }, scroll);
+    });
+    ctx.restore();
+    var n = st.dances.filter(Boolean).length, fy = p.y + p.h - 8;
+    G.text(ctx, n + ' OF ' + (gba || st.dances[10] ? 11 : 10) + ' LEARNED', p.x, fy, C.gold);
+    if (maxS) G.textR(ctx, danceScroll < maxS ? 'MORE BELOW' : 'MORE ABOVE', p.x + p.w, fy, C.lgrey);
+  }
 
   // ------------------------------------------------------------------ WORLD (signposts from the ROM)
   var worldScroll = 0, worldView = load('sd.worldView', 'map');
   function drawWorld(p) {
     if (window.ShantaeMap) {                     // the room from the game's level data, or the signposts
       if (worldView === 'map') {                 // 0.12: the map fills the pane; details are on cards from its side buttons
+        if (boss.length) { drawBossPanel(p); return; }   // Link 0.16: a boss fight: its health instead of the map
         var r = ShantaeMap.draw(ctx, p, G, C, function (k) { return k === 'heart' ? null : iconImage(k); });
         if (r.box) tap(r.box.x, r.box.y, r.box.w, r.box.h, function () { ShantaeMap.zoom(); },   // tap the map: x1 / x2 / ALL;
                        function (dx, dy) { ShantaeMap.pan(dx, dy); });                          // drag it to scroll
@@ -484,10 +550,13 @@
       if (yy > top + viewH) break;
       ctx.fillStyle = C.dpurple; ctx.fillRect(p.x, yy, lw, rowH - 3);
       G.text(ctx, s.name, p.x + 4, yy + 1, C.ink);
-      var wx = s.west, ex = s.east, half = Math.floor((lw - 8) / 16) - 2;
-      arrow(p.x + 4, yy + 9, 'L', C.grey); G.text(ctx, wx.substr(0, half), p.x + 13, yy + 9, C.lgrey);
-      var ew = Math.min(ex.length, half);
-      G.text(ctx, ex.substr(0, ew), p.x + lw - ew * 8 - 13, yy + 9, C.lgrey); arrow(p.x + lw - 12, yy + 9, 'R', C.grey);
+      // Dual 0.59: the two names share the row's room by their length (a fixed half each cut SPIDERWOOD FOREST with room
+      // to spare); "." marks a cut
+      var room = Math.floor((lw - 26) / 8), wn = s.west.length, en = s.east.length, half = Math.floor((room - 1) / 2);
+      if (wn + 1 + en > room) { if (wn > half && en > half) { wn = half; en = room - 1 - half; } else if (wn > half) wn = room - 1 - en; else en = room - 1 - wn; }
+      var wt = fit(s.west, wn), et = fit(s.east, en);
+      arrow(p.x + 4, yy + 9, 'L', C.grey); G.text(ctx, wt, p.x + 13, yy + 9, C.lgrey);
+      G.text(ctx, et, p.x + lw - et.length * 8 - 13, yy + 9, C.lgrey); arrow(p.x + lw - 12, yy + 9, 'R', C.grey);
     }
     ctx.restore();
     if (maxS) {
@@ -504,14 +573,15 @@
   function drawProgress(p) {
     if (!st) return;
     var views = [['items', 'ITEMS'], ['monsters', Math.floor(p.w / 4) >= 68 ? 'MONSTERS' : 'MOBS'], ['story', 'STORY'], ['stats', 'STATS']], bw = Math.floor(p.w / views.length);
+    var vh = Math.round(12 * BIG);                       // LINK BUTTONS: the view buttons BIG times as tall
     views.forEach(function (v, i) {
       var on = progView === v[0], x = p.x + i * bw;
-      ctx.fillStyle = on ? C.sel : C.dpurple; ctx.fillRect(x, p.y, bw - 2, 12);
-      if (on) { ctx.fillStyle = C.gold; ctx.fillRect(x, p.y + 11, bw - 2, 1); }
-      G.textC(ctx, v[1], x + bw / 2 - 1, p.y + 2, on ? C.white : C.lgrey);
-      tap(x, p.y, bw - 2, 12, function () { progView = v[0]; save('sd.progView', progView); });
+      ctx.fillStyle = on ? C.sel : C.dpurple; ctx.fillRect(x, p.y, bw - 2, vh);
+      if (on) { ctx.fillStyle = C.gold; ctx.fillRect(x, p.y + vh - 1, bw - 2, 1); }
+      G.textC(ctx, v[1], x + bw / 2 - 1, p.y + Math.floor((vh - 8) / 2), on ? C.white : C.lgrey);
+      tap(x, p.y, bw - 2, vh, function () { progView = v[0]; save('sd.progView', progView); });
     });
-    var q = { x: p.x, y: p.y + 16, w: p.w, h: p.h - 16 };
+    var q = { x: p.x, y: p.y + vh + 4, w: p.w, h: p.h - vh - 4 };
     if (progView === 'story') drawStory(q); else if (progView === 'stats') drawStats(q); else if (progView === 'monsters') drawMonsters(q); else drawList(q);
   }
 
@@ -536,17 +606,17 @@
       if (im) {
         var sc = Math.min(1, (cw - 6) / im.width, (cell - 6) / im.height);
         ctx.drawImage(im, Math.round(x + (cw - im.width * sc) / 2), Math.round(y + (cell - im.height * sc) / 2), Math.round(im.width * sc), Math.round(im.height * sc));
-      } else G.textC(ctx, on ? '!' : '?', x + cw / 2, y + cell / 2 - 4, on ? C.ink : '#4a3a5e');
+      } else G.textC(ctx, on ? '!' : '?', x + cw / 2, y + cell / 2 - 4, on ? C.ink : monPick === start + k ? C.lgrey : '#4a3a5e');
       (function (idx) { tap(x, y, cw, cell, function () { monPick = monPick === idx ? -1 : idx; }); })(start + k);
     }
-    var iy = p.y + p.h - infoH + 2, maxc = Math.floor(p.w / 8);
+    var iy = p.y + p.h - infoH + 2, maxc = Math.floor(p.w / 8), pgl = pages > 1 ? (monScroll + 1) + '/' + pages + ' >' : '';
     if (monPick >= 0 && L[monPick]) {
       var m = L[monPick], met = MS.seen(monPick);
-      G.text(ctx, (met ? m[1] : '???').substr(0, maxc), p.x, iy, met ? C.white : C.grey);
-      G.text(ctx, m[2].substr(0, maxc), p.x, iy + 10, C.lgrey);
+      G.text(ctx, fit(met ? m[1] : '???', maxc), p.x, iy, met ? C.white : C.grey);
+      G.text(ctx, fit(m[2], maxc - (pgl ? pgl.length + 1 : 0)), p.x, iy + 10, C.lgrey);   // Dual 0.59: stops before the page button
     } else G.text(ctx, 'TAP ONE FOR ITS NAME', p.x, iy + 4, C.grey);
     if (pages > 1) {
-      G.textR(ctx, (monScroll + 1) + '/' + pages + ' >', p.x + p.w, iy + 10, C.gold);
+      G.textR(ctx, pgl, p.x + p.w, iy + 10, C.gold);
       tap(p.x + p.w - 64, iy, 64, infoH, function () { monScroll = (monScroll + 1) % pages; monPick = -1; });
     }
   }
@@ -576,12 +646,15 @@
   }
   function hms(frames) { var s = Math.floor(frames / 59.7275); return Math.floor(s / 3600) + ':' + pad(Math.floor(s / 60) % 60, 2) + ':' + pad(s % 60, 2); }
   function drawStats(p) {
+    if (runPick >= 0 && hall.length) { drawRuns(p); return; }
     var rows = [['PLAY TIME', hms(stats.t)], ['GEMS EARNED', String(stats.gemsIn)], ['GEMS SPENT', String(stats.gemsOut)],
                 ['ITEMS USED', String(stats.items)], ['HEARTS LOST', (stats.hearts / 4).toFixed(stats.hearts % 4 ? 2 : 0)],
                 ['TIMES DOWN', String(stats.deaths)], ['DANCES', String(stats.dances)], ['NIGHTS', String(stats.nights)]];
-    var y = p.y, rh = p.h >= rows.length * 13 + 30 ? 13 : 11;
+    var runsH = hall.length ? 16 : 0;                                 // the SIGNED RUNS button above the bottom line
+    var y = p.y, rh = p.h - runsH >= rows.length * 13 + 30 ? 13 : 11;
+    if (runsH) button('SIGNED RUNS (' + hall.length + ')', p.x, p.y + p.h - 12 - runsH, p.w, function () { runPick = 0; });
     rows.forEach(function (r, i) {
-      if (y + 10 > p.y + p.h - 14) return;
+      if (y + 10 > p.y + p.h - 14 - runsH) return;
       ctx.fillStyle = i % 2 ? '#1a0c24' : C.dpurple; ctx.fillRect(p.x, y, p.w, rh - 2);
       G.text(ctx, r[0], p.x + 3, y + (rh - 10) / 2 + 1, C.lgrey);
       G.textR(ctx, r[1], p.x + p.w - 3, y + (rh - 10) / 2 + 1, C.white);
@@ -595,6 +668,52 @@
       if (statArm <= tickN) { statArm = tickN + 40; return; }
       stats = JSON.parse(JSON.stringify(STATS0)); stats.since = Date.now(); save('sd.stats', stats); statArm = 0;
     });
+  }
+
+  // STATS > SIGNED RUNS (0.47 / Link 0.14): the runs the ending card saved (sd.hall), newest first, with the signature
+  var runPick = -1, runPics = {};
+  /** The signature as an image cropped to its ink (null while it loads, false when blank). */
+  function runPic(r) {
+    var key = String(r.t);
+    if (runPics[key] !== undefined) return runPics[key];
+    runPics[key] = null;
+    var im = new Image();
+    im.onload = function () {
+      var oc = document.createElement('canvas'); oc.width = im.width; oc.height = im.height;
+      var ox = oc.getContext('2d'); ox.drawImage(im, 0, 0);
+      var d = ox.getImageData(0, 0, im.width, im.height).data, x0 = im.width, y0 = im.height, x1 = -1, y1 = -1;
+      for (var y = 0; y < im.height; y++) for (var x = 0; x < im.width; x++)
+        if (d[(y * im.width + x) * 4 + 3]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      runPics[key] = x1 < 0 ? false : { im: im, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      draw();
+    };
+    im.onerror = function () { runPics[key] = false; };
+    im.src = r.sig || '';
+    return null;
+  }
+  function drawRuns(p) {
+    var n = hall.length; runPick = Math.max(0, Math.min(runPick, n - 1));
+    var r = hall[n - 1 - runPick], y = p.y;
+    G.text(ctx, 'SIGNED RUN ' + (runPick + 1) + ' OF ' + n, p.x, y, C.gold); y += 12;
+    G.text(ctx, (r.date || '') + '  ' + (r.clock || ''), p.x, y, C.white); y += 12;
+    [['PLAY TIME', hms(r.frames || 0)], ['COMPLETION', (r.percent || 0) + '%'], ['MONSTERS MET', String(r.monsters || 0)], ['TIMES DOWN', String(r.deaths || 0)]]
+      .forEach(function (row) { G.text(ctx, row[0], p.x, y, C.lgrey); G.textR(ctx, row[1], p.x + p.w, y, C.white); y += 10; });
+    if (r.dev) { G.text(ctx, 'DEV CODES USED', p.x, y, C.red); y += 10; }
+    y += 2;
+    var by = p.y + p.h - 12, bh = Math.max(12, by - 4 - y), pic = runPic(r);
+    ctx.fillStyle = '#100820'; ctx.fillRect(p.x, y, p.w, bh);
+    if (pic) {
+      var sc = Math.min(1, (p.w - 8) / pic.w, (bh - 8) / pic.h), dw = Math.max(1, Math.round(pic.w * sc)), dh = Math.max(1, Math.round(pic.h * sc));
+      ctx.imageSmoothingEnabled = sc < 1;
+      ctx.drawImage(pic.im, pic.x, pic.y, pic.w, pic.h, p.x + Math.round((p.w - dw) / 2), y + Math.round((bh - dh) / 2), dw, dh);
+      ctx.imageSmoothingEnabled = false;
+    } else if (pic === false) G.textC(ctx, 'NO SIGNATURE', p.x + p.w / 2, y + bh / 2 - 4, C.grey);
+    var bw = Math.floor((p.w - 8) / 3);
+    button('BACK', p.x, by, bw, function () { runPick = -1; });
+    if (n > 1) {
+      button('<', p.x + bw + 4, by, bw, function () { runPick = (runPick + n - 1) % n; });
+      button('>', p.x + 2 * (bw + 4), by, bw, function () { runPick = (runPick + 1) % n; });
+    }
   }
 
   // Story hint, hidden until tapped: the next step from the stones and transformation dances she has.
@@ -643,36 +762,123 @@
     tap(p.x, p.y + 42, p.w, p.h - 42, function () { storyOpen = false; });
   }
 
-  // Boss health bars (0.20). HP lives in the boss's object node (WRAM bank 3, nodes every $7E from $D000): Risky's ship
-  // fight (map $03): the Tinker ship node at $D276 (script bank $1A), HP at +$64 ($D2DA); Risky's node at $D0FC (bank
-  // $1A), HP at +$63 ($D15F). The bar shows only while that node runs the boss's script.
-  var boss = [], bossMax = {};
-  var BOSSES = [{ id: 'ship', name: 'TINKER SHIP', map: 3, node: 0xD276, hp: 0x64, bank: 0x1A, lo: 0x5300, hi: 0x5600, full: 10 },
-                { id: 'risky', name: 'RISKY BOOTS', map: 3, node: 0xD0FC, hp: 0x63, bank: 0x1A, lo: 0x4D00, hi: 0x5000, hidden: 64 }];
+  // Boss health (0.20; the MAP tab's panel Link 0.16; all bosses Link 0.17). A boss is an object node (WRAM bank 3, 32 of them
+  // every $7E from $D000): the one that runs the boss's script. Which slot that is differs from fight to fight, so every slot
+  // is looked at, and the map id ($CBFD) isn't used: only warps and reloads write it, a scene the game enters itself leaves
+  // it alone. Each entry: the script bank and the PC windows its fight uses (no other object of that fight does), the full
+  // health, and where the health is: hp (8-bit, node offset), hp16 (16-bit, below zero when beaten), addr (a plain 16-bit
+  // address) or hits ([node offset, hits it takes]: a count that goes up). Found by forcing hits in the emulator until the
+  // boss died (SHANTAE-RAM.md "Object nodes and bosses").
+  var boss = [], bossSlot = {}, bossTick = 0, tankSlot = -1;
+  var BOSSES = [{ id: 'ship', name: 'TINKER SHIP', bank: 0x1A, win: [[0x5300, 0x5600]], hp: 0x64, full: 10 },                  // 1 off a hit
+                { id: 'eye', name: 'GIANT EYE', bank: 0x1B, win: [[0x4FE0, 0x5750]], addr: 0xC021, full: 8 },                  // Dribble Fountain, 2 off a hit
+                { id: 'golem', name: 'GOLEM', bank: 0x25, win: [[0x5575, 0x55D4]], hp16: 0x64, full: 39 },                     // Golem Mine, 2 off a hit
+                { id: 'knight', name: 'HORNED KNIGHT', bank: 0x25, win: [[0x6600, 0x7300]], hp16: 0x64, full: 29 },            // Cackle Mound, 1 off a whip hit
+                { id: 'mask', name: 'DRAGON RIDER', bank: 0x27, win: [[0x6D00, 0x7780]], hp16: 0x6D, full: 11 },               // Twinkle Palace (Link 0.19: the user's name for it), 1 off a whip hit while it's down
+                { id: 'tank', name: 'TINKERTANK', bank: 0x1B, win: [[0x6CB0, 0x6CC6]], tank: true, full: 39 },                 // four cogs, their stones, then the core
+                { id: 'risky', name: 'RISKY BOOTS', bank: 0x17, win: [[0x4FF0, 0x6600], [0x6610, 0x6F00]], hits: [0x6A, 25], full: 25 }];
+  var SLOTS = [], SLOT_SPEC = '', HOOK_SPEC = '';                       // +0 state, +2..+4 script PC and bank; +$19..+$1C the per-frame hook
+  for (var si = 0; si < 32; si++) SLOTS.push((0xD000 + si * 0x7E).toString(16));
+  SLOT_SPEC = SLOTS.map(function (s) { return 'w3:' + s + ':5'; }).join(',');
+  HOOK_SPEC = SLOTS.map(function (s) { return 'w3:' + (parseInt(s, 16) + 0x19).toString(16) + ':4'; }).join(',');
+  function byteAt(h, i) { return parseInt(h.substr(i * 2, 2), 16); }
+  function wordAt(h, i) { return byteAt(h, i) | byteAt(h, i + 1) << 8; }
+  /** Does node record h (its first 5 bytes) run boss b's script? ($FF state: the slot is free.) */
+  function runsBoss(h, b) {
+    if (!h || h.length < 10 || byteAt(h, 0) === 0xFF || byteAt(h, 4) !== b.bank) return false;
+    var pc = wordAt(h, 2);
+    return b.win.some(function (w) { return pc >= w[0] && pc < w[1]; });
+  }
+  function scanBosses() {
+    var h = N.mem(SLOT_SPEC);
+    bossSlot = {};
+    if (!h || h.length < 320) return;
+    BOSSES.forEach(function (b) {
+      for (var i = 0; i < 32; i++) if (runsBoss(h.substr(i * 10, 10), b)) { bossSlot[b.id] = i; break; }
+    });
+    tankSlot = -1;                                                     // the Tinkertank's core: the node with the core's hook
+    if (bossSlot.tank !== undefined) {
+      var k = N.mem(HOOK_SPEC);
+      for (var j = 0; k && k.length >= 256 && j < 32; j++) {
+        var r = k.substr(j * 8, 8), hk = wordAt(r, 2);
+        if (byteAt(r, 0) === 0x1B && byteAt(r, 1) === 0xC3 && hk >= 0x71A0 && hk < 0x7300) { tankSlot = j; break; }
+      }
+    }
+  }
   function readBoss() {
     boss = [];
-    if (!st || st.state !== 2 || !N || !N.mem) return;
+    if (!st || st.state !== 2 || !N || !N.mem) { bossSlot = {}; tankSlot = -1; return; }
+    if (bossTick++ % 3 === 0) scanBosses();                            // 3 times a second; a boss that's up is read every tick
     BOSSES.forEach(function (b) {
-      if (st.map !== b.map) { delete bossMax[b.id]; return; }
-      var h = N.mem('w3:' + (b.node + 2).toString(16) + ':3,w3:' + (b.node + b.hp).toString(16) + ':1');
-      if (!h || h.length < 8) return;
-      var pc = parseInt(h.substr(2, 2) + h.substr(0, 2), 16), bank = parseInt(h.substr(4, 2), 16), hp = parseInt(h.substr(6, 2), 16);
-      if (bank !== b.bank || pc < b.lo || pc >= b.hi) return;
-      bossMax[b.id] = Math.max(bossMax[b.id] || b.full || 0, hp);
-      if (b.hidden && hp === b.hidden && bossMax[b.id] === hp) return;   // Risky waits at full HP until her turn
-      if (hp > 0) boss.push({ name: b.name, hp: hp, max: bossMax[b.id] });
+      if (bossSlot[b.id] === undefined) return;
+      var node = 0xD000 + bossSlot[b.id] * 0x7E, hex = function (o) { return 'w3:' + (node + o).toString(16) + ':'; };
+      var h = N.mem(hex(0) + '5'), v;
+      if (!runsBoss(h, b)) { delete bossSlot[b.id]; return; }
+      if (b.tank) { readTank(b); return; }
+      if (b.addr) v = N.mem(b.addr.toString(16) + ':2');
+      else if (b.hits) v = N.mem(hex(b.hits[0]) + '1');
+      else v = N.mem(hex(b.hp16 || b.hp) + (b.hp16 ? '2' : '1'));
+      if (!v) return;
+      var hp = b.hits ? Math.max(0, b.hits[1] - byteAt(v, 0)) : (b.hp16 || b.addr) ? wordAt(v, 0) : byteAt(v, 0);
+      var full = b.full;
+      if (b.hp16 || b.addr) {                                          // a 16-bit count ends below zero: beaten
+        if (hp > 0x7FFF || hp > 999) return;
+        hp++; full++;                                                  // Link 0.19: shown one more, so the last hit is at 1 and 0 is beaten
+      } else if (hp <= 0) return;                                      // (the ship and Risky are beaten at 0 already)
+      boss.push({ name: b.name, hp: hp, max: Math.max(full, hp) });
     });
   }
-  function drawBoss() {
-    if (!boss.length) return;
-    var P = layout.pane, w = Math.min(P.w - 48, 200), x = P.x + P.w - w - 12, y = P.y + P.h - 12 - boss.length * 22;
+  /** The Tinkertank: how many cogs and stones are left ($C015-$C018, one per corner: 0 whole, 1 cog broken, 2 and 3 its stone too;
+   *  the coloured stones were called lamps until Link 0.19) and the core behind the shutter (39, only hit once all four stones are
+   *  broken; no node while it's off the screen). */
+  function readTank(b) {
+    var f = N.mem('c015:4'), core = b.full;
+    if (!f || f.length < 8) return;
+    if (tankSlot >= 0) {
+      var c = N.mem('w3:' + (0xD000 + tankSlot * 0x7E + 0x63).toString(16) + ':2');
+      if (c && c.length >= 4) core = wordAt(c, 0);
+      if (core > 0x7FFF) return;                                        // beaten
+    }
+    var cogs = 0, stones = 0;
+    for (var i = 0; i < 4; i++) { var v = byteAt(f, i) & 0x7F; if (!v) cogs++; if (v < 2) stones++; }
+    boss.push({ name: b.name, hp: Math.min(b.full, core) + 1, max: b.full + 1 });   // the core is beaten below zero: one more shown
+    if (cogs) boss.push({ name: 'COGS LEFT', hp: cogs, max: 4 });
+    if (stones) boss.push({ name: 'STONES LEFT', hp: stones, max: 4 });
+  }
+  /** The MAP tab shows the boss's health instead of the map while a fight is on (Link 0.16). */
+  function bossPanel() { return boss.length > 0 && tab === 'world' && worldView === 'map'; }
+  /** Every other view shows the small bars (Link 0.16). Dual 0.59: in a strip of their own at the bottom of the pane, a
+   *  12 px row each (name, bar, numbers), and the view gets the room above it: they used to cover the page's bottom right
+   *  (SIGNPOSTS' MAP button, STATS' RESET, the hint and monster pages). bossStrip() is the strip's height. */
+  function bossStrip() { return boss.length && !bossPanel() ? boss.length * 14 : 0; }
+  function drawBoss(p) {
+    if (!bossStrip()) return;
     boss.forEach(function (b, i) {
-      var yy = y + i * 22;
-      ctx.fillStyle = 'rgba(12,4,24,0.92)'; ctx.fillRect(x, yy, w, 20);
-      ctx.strokeStyle = C.red; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, yy + 0.5, w - 1, 19);
-      G.text(ctx, b.name, x + 4, yy + 3, C.white); G.textR(ctx, b.hp + '/' + b.max, x + w - 4, yy + 3, C.lgrey);
-      ctx.fillStyle = '#3a1020'; ctx.fillRect(x + 4, yy + 13, w - 8, 4);
-      ctx.fillStyle = b.hp * 4 <= b.max ? C.red : C.heart; ctx.fillRect(x + 4, yy + 13, Math.round((w - 8) * b.hp / Math.max(1, b.max)), 4);
+      var x = p.x, w = p.w, y = p.y + p.h + 2 + i * 14, nums = b.hp + '/' + b.max;
+      ctx.fillStyle = 'rgba(12,4,24,0.92)'; ctx.fillRect(x, y, w, 12);
+      ctx.strokeStyle = C.red; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 11);
+      G.text(ctx, b.name, x + 3, y + 2, C.white); G.textR(ctx, nums, x + w - 3, y + 2, C.lgrey);
+      var bx = x + 3 + b.name.length * 8 + 6, bw = x + w - 3 - nums.length * 8 - 6 - bx;
+      if (bw < 8) return;
+      ctx.fillStyle = '#3a1020'; ctx.fillRect(bx, y + 4, bw, 4);
+      ctx.fillStyle = b.hp * 4 <= b.max ? C.red : C.heart; ctx.fillRect(bx, y + 4, Math.round(bw * b.hp / Math.max(1, b.max)), 4);
+    });
+  }
+  /** The boss's health over the whole MAP pane: name, bar and numbers, one box per boss (Risky's ship fight has two). */
+  function drawBossPanel(p) {
+    var n = boss.length, gap = 8, bh = Math.max(44, Math.min(84, Math.floor((p.h - gap * (n + 1)) / n)));
+    var y = p.y + Math.max(gap, Math.floor((p.h - n * bh - (n - 1) * gap) / 2)), w = p.w;
+    boss.forEach(function (b, i) {
+      var yy = y + i * (bh + gap), frac = Math.max(0, Math.min(1, b.hp / Math.max(1, b.max))), low = b.hp * 4 <= b.max;
+      var sc = b.name.length * 16 <= w - 16 ? 2 : 1, by = yy + bh - 26, bw = w - 16;
+      ctx.fillStyle = 'rgba(12,4,24,0.92)'; ctx.fillRect(p.x, yy, w, bh);
+      ctx.strokeStyle = C.red; ctx.lineWidth = 1; ctx.strokeRect(p.x + 0.5, yy + 0.5, w - 1, bh - 1);
+      G.textC(ctx, b.name, p.x + w / 2, yy + 6, C.white, sc);
+      ctx.fillStyle = '#3a1020'; ctx.fillRect(p.x + 8, by, bw, 10);
+      ctx.fillStyle = low ? C.red : C.heart; ctx.fillRect(p.x + 8, by, Math.round(bw * frac), 10);
+      ctx.fillStyle = 'rgba(12,4,24,0.55)';
+      for (var k = 1; k < 10; k++) ctx.fillRect(p.x + 8 + Math.round(bw * k / 10), by, 1, 10);
+      G.textC(ctx, b.hp + ' / ' + b.max, p.x + w / 2, yy + bh - 12, low ? C.red : C.lgrey);
     });
   }
 
@@ -684,11 +890,13 @@
     var warps = [5, 6, 7, 8, 9].filter(function (k) { return st.dances[k]; }).length;
     var tals = st.talismans.filter(Boolean).length, gear = st.gear.filter(Boolean).length;
     var dances = st.dances.slice(0, 10).filter(Boolean).length + (st.dances[10] ? 1 : 0);
+    // Tinkerbat (GBA only) counts in GBA mode or once learned, as on the dance list: a GBC game used to top out at 98%
+    var gba = !(N && N.gbaMode) || N.gbaMode(), danceAll = gba || st.dances[10] ? 11 : 10;
     var squidFlags = st.squidGot ? st.squidGot.filter(Boolean).length : 0;
     var squidsFound = Math.min(20, Math.max(squidFlags, warps * 4 + st.squids));   // the pick-up flags; old estimate as a floor
     var rows = [['heart', 'HEART HOLDERS', holders, 7], ['firefly', 'FIREFLIES', Math.min(12, st.fireflies), 12],
                 ['squid', 'WARP SQUIDS', squidsFound, 20], ['talisman', 'TALISMANS', tals, 4], ['gear', 'FIGHTER GEAR', gear, 4],
-                ['dance', 'DANCES', dances, 11]];
+                ['dance', 'DANCES', dances, danceAll]];
     var done = 0, total = 0; rows.forEach(function (r) { done += r[2]; total += r[3]; });
     return { rows: rows, done: done, total: total, percent: Math.floor(done * 100 / total) };
   }
@@ -717,7 +925,7 @@
     var list = S.HINTS[kind] || [], maxc = Math.floor((p.w - 10) / 8), bottom = p.y + p.h - 8;
     if (kind === 'gear') list = S.GEAR.map(function (g, i) { return (st.gear[i] ? '* ' : '  ') + g[0] + ': ' + g[1]; }).concat(['Water Town shop: 300/400/500/900']);
     if (kind === 'dance') list = ['Each labyrinth\'s Guardian Genie', '4 squids to a town\'s mother: warp', '12 fireflies: Healing dance',
-                                  'GBA mode: Tinkerbat (Bandit Town)'];
+                                  !(N && N.gbaMode) || N.gbaMode() || st.dances[10] ? 'GBA mode: Tinkerbat (Bandit Town)' : 'Tinkerbat: GBA only, not counted'];
     if (kind === 'talisman') list = list.map(function (h, i) { return (st.talismans[i] ? '* ' : '  ') + h; });
     if (kind === 'squid' && st.squidGot) list = list.map(function (h, i) {          // 5 per labyrinth, in squid-number order
       var got = st.squidGot.slice(i * 5, i * 5 + 5).filter(Boolean).length;
@@ -751,42 +959,137 @@
     var x = p.x, y = p.y, slots = [];
     if ((DUAL || RA) && N.slots) { try { slots = JSON.parse(N.slots()); } catch (e) {} }
     G.text(ctx, RA ? 'RETROARCH STATE SLOTS' : 'SAVE STATES', x, y, C.gold); y += 12;
-    var cw = Math.floor((p.w - 6) / 2), th = RA ? 6 : Math.min(54, Math.floor((p.h - 90) / 2) - 12), tw = RA ? 0 : Math.round(th * 10 / 9);
-    slots.forEach(function (sl, i) {
-      var cx = x + (i % 2) * (cw + 6), cy = y + Math.floor(i / 2) * (th + 26);
-      ctx.fillStyle = C.dpurple; ctx.fillRect(cx, cy, cw, th + 22);
-      var im = sl.time && !RA ? slotThumb(sl) : null;   // RetroArch keeps its own thumbnails out of reach
-      if (im) ctx.drawImage(im, cx + 3, cy + 3, tw, th);
-      else if (tw) { ctx.fillStyle = '#100818'; ctx.fillRect(cx + 3, cy + 3, tw, th); }
-      G.text(ctx, String(sl.n), cx + tw + 7, cy + 4, C.ink);
-      var armed = slotArm && slotArm.n === sl.n;
-      button(armed && slotArm.what === 'save' ? 'SURE?' : 'SAVE', cx + 3, cy + th + 7, Math.floor(cw / 2) - 4, function () {
-        if (!(slotArm && slotArm.n === sl.n && slotArm.what === 'save') && sl.time) { slotArm = { n: sl.n, what: 'save' }; return; }
-        slotArm = null; var ok = N.saveSlot(sl.n); delete thumbCache[sl.n]; optMsg = ok ? 'SAVED ' + sl.n : 'FAILED'; optMsgT = tickN + 30;
+    if (DUAL && !RA) y = drawStates(p, y, slots);           // Dual 0.60: the save-state standard (Dual Playbook 12-save-states.md)
+    else {                                                   // Shantae Link's RetroArch rows, as they were
+      var cw = Math.floor((p.w - 6) / 2), th = RA ? 6 : Math.min(54, Math.floor((p.h - 90) / 2) - 12), tw = RA ? 0 : Math.round(th * 10 / 9);
+      slots.forEach(function (sl, i) {
+        var cx = x + (i % 2) * (cw + 6), cy = y + Math.floor(i / 2) * (th + 26);
+        ctx.fillStyle = C.dpurple; ctx.fillRect(cx, cy, cw, th + 22);
+        var im = sl.time && !RA ? slotThumb(sl) : null;   // RetroArch keeps its own thumbnails out of reach
+        if (im) ctx.drawImage(im, cx + 3, cy + 3, tw, th);
+        else if (tw) { ctx.fillStyle = '#100818'; ctx.fillRect(cx + 3, cy + 3, tw, th); }
+        G.text(ctx, String(sl.n), cx + tw + 7, cy + 4, C.ink);
+        var armed = slotArm && slotArm.n === sl.n;
+        button(armed && slotArm.what === 'save' ? 'SURE?' : 'SAVE', cx + 3, cy + th + 7, Math.floor(cw / 2) - 4, function () {
+          if (!(slotArm && slotArm.n === sl.n && slotArm.what === 'save') && sl.time) { slotArm = { n: sl.n, what: 'save' }; return; }
+          slotArm = null; var ok = N.saveSlot(sl.n); delete thumbCache[sl.n]; optMsg = ok ? 'SAVED ' + sl.n : 'FAILED'; optMsgT = tickN + 30;
+        });
+        // RA: RetroArch's own slots can't be listed, so LOAD is always offered
+        if (sl.time || RA) button(armed && slotArm.what === 'load' ? 'SURE?' : 'LOAD', cx + Math.floor(cw / 2) + 1, cy + th + 7, Math.floor(cw / 2) - 4, function () {
+          if (!(slotArm && slotArm.n === sl.n && slotArm.what === 'load')) { slotArm = { n: sl.n, what: 'load' }; return; }
+          slotArm = null; var ok = N.loadSlot(sl.n); optMsg = ok ? 'LOADED ' + sl.n : 'FAILED'; optMsgT = tickN + 30;
+        });
       });
-      // RA: RetroArch's own slots can't be listed, so LOAD is always offered
-      if (sl.time || RA) button(armed && slotArm.what === 'load' ? 'SURE?' : 'LOAD', cx + Math.floor(cw / 2) + 1, cy + th + 7, Math.floor(cw / 2) - 4, function () {
-        if (!(slotArm && slotArm.n === sl.n && slotArm.what === 'load')) { slotArm = { n: sl.n, what: 'load' }; return; }
-        slotArm = null; var ok = N.loadSlot(sl.n); optMsg = ok ? 'LOADED ' + sl.n : 'FAILED'; optMsgT = tickN + 30;
-      });
-    });
-    y += 2 * (th + 26) + 4;
+      y += 2 * (th + 26) + 4;
+    }
     if (DUAL || RA) { button(RA ? 'RETROARCH MENU' : 'PAUSE GAME', x, y, p.w, function () { N.menu(); }); y += 16; }
     if (DUAL && N.overlay && N.overlay()) { button('BACK TO GAME', x, y, p.w, function () { N.close(); }); y += 16; }
     if (RA) {
       button('PICK ROM', x, y, p.w, function () { N.pickRom(); }); y += 16;
     }
     y += 2;
-    G.text(ctx, 'SHANTAE LINK ' + (DUAL || RA ? N.version() : ''), x, y, C.grey);
-    if (optMsgT > tickN) G.text(ctx, optMsg, x, y + 10, C.gold);
+    if (!(DUAL && !RA) || y + 8 <= p.y + p.h) G.text(ctx, 'SHANTAE LINK ' + (DUAL || RA ? N.version() : ''), x, y, C.grey);   // Dual 0.60: unless the cards took its room
+    if (optMsgT > tickN && !(DUAL && !RA)) G.text(ctx, optMsg, x, y + 10, C.gold);   // Dual 0.60: in the line under the cards
   }
   function slotThumb(sl) {
     var c = thumbCache[sl.n];
     if (c && c.time === sl.time) return c.img;
-    thumbCache[sl.n] = { time: sl.time, img: null };
+    var e = thumbCache[sl.n] = { time: sl.time, img: null, none: false };       // none: the slot has no picture (Dual 0.60: the logo)
     var url = DUAL && N.thumb ? N.thumb(sl.n) : '';
-    if (url) { var im = new Image(); im.onload = function () { thumbCache[sl.n].img = im; }; im.src = url; }
+    if (url) { var im = new Image(); im.onload = function () { e.img = im; }; im.onerror = function () { e.none = true; }; im.src = url; }
+    else e.none = true;
     return null;
+  }
+
+  // SAVE STATES in Shantae Dual (0.60, Dual Playbook 12-save-states.md; Shantae Link's RetroArch rows stay as they were): the
+  // same four slots and files as the pause menu's page (slot1-4.st and their .png pictures). A card: the picture in its own
+  // shape (16:9 with WIDE VIEW; the logo, dimmed, when a used slot has none; a dim EMPTY frame on an empty one), SLOT n and the
+  // date, SAVE and LOAD. SAVE on an empty slot saves at once; SAVE on a used slot and LOAD arm first (red, SURE?) and a second
+  // tap on the same button acts. Another button disarms, and so do a tap on nothing and 3 s. LOAD on an empty slot is dim, and
+  // both buttons are with no game running. A load closes SINGLE SCREEN's panel or the overlay; the game shows LOADED SLOT n.
+  var MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  function when(t) {                                         // [day, time] in local time: TODAY, YESTERDAY or NOV 3, and 9:05
+    var d = new Date(t), now = new Date(), day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var day = t >= day0 ? 'TODAY' : t >= day0 - 864e5 ? 'YESTERDAY' : MON[d.getMonth()] + ' ' + d.getDate();
+    return [day, d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes()];
+  }
+  function drawStates(p, y, slots) {
+    if (slotArm && slotArm.t && Date.now() - slotArm.t >= 3000) slotArm = null;
+    var live = !!(N.running && N.running()), below = 16 + (N.overlay && N.overlay() ? 16 : 0) + 12, hintH = 22, gap = 4;
+    var room = function (b) { return Math.min(120, Math.floor((p.y + p.h - y - b - hintH - gap) / 2) - 2); };
+    var cw = Math.floor((p.w - 6) / 2), ch = room(below);
+    if (ch < 36) ch = room(below - 12);                       // too tight for two lines of words: the version line goes instead
+    // the picture beside the words (three lines of them: the longest date takes two) or above them, whichever shows it bigger;
+    // with room for neither (the Tinkertank's three boss rows on a small screen), the words alone
+    var phS = ch - 21, pwS = Math.min(Math.round(phS * 1.8), cw - 82), phT = ch - 41, pwT = cw - 6;
+    var big = function (w, h) { return w < 20 || h < 12 ? 0 : Math.min(w / 160, h / 144); };
+    var sideOk = big(pwS, phS) > 0 && phS >= 28, topOk = big(pwT, phT) > 0;
+    var mode = sideOk && (!topOk || big(pwS, phS) >= big(pwT, phT)) ? 'side' : topOk ? 'top' : 'words';
+    [1, 2, 3, 4].forEach(function (n, i) {
+      var sl = slots.filter(function (q) { return q.n === n; })[0] || { n: n, time: 0 };
+      stateCard(sl, p.x + (i % 2) * (cw + 6), y + Math.floor(i / 2) * (ch + gap), cw, ch, mode, mode === 'side' ? pwS : pwT, mode === 'side' ? phS : phT, live);
+    });
+    // the line under the cards: what the second tap will do, or what the last one did
+    var hy = y + 2 * (ch + gap) + 1, maxc = Math.floor(p.w / 8), lines = [], col = C.green;
+    if (slotArm && slotArm.t) {
+      col = C.red;
+      lines = slotArm.what === 'save' ? ['TAP AGAIN TO SAVE OVER SLOT ' + slotArm.n + '.'] : ['TAP AGAIN TO LOAD SLOT ' + slotArm.n + '.', 'PLAY SINCE THEN IS LOST.'];
+      if (lines.join(' ').length <= maxc) lines = [lines.join(' ')];
+    } else if (optMsgT > tickN) { lines = [optMsg]; if (/FAILED/.test(optMsg)) col = C.red; }
+    lines.forEach(function (l, k) { G.text(ctx, fit(l, maxc), p.x, hy + k * 10, col); });
+    return hy + hintH;
+  }
+  function stateCard(sl, x, y, w, h, mode, pw, ph, live) {
+    ctx.fillStyle = C.dpurple; ctx.fillRect(x, y, w, h);
+    var px = x + 3, py = y + 3, side = mode === 'side', d = sl.time ? when(sl.time) : null;
+    if (mode === 'words') {                                  // no room for the picture: SLOT n and the time, then the day
+      G.text(ctx, 'SLOT ' + sl.n, px, py, C.ink);
+      if (d) G.textR(ctx, d[1], x + w - 3, py, C.teal);
+      if (h >= 36) G.text(ctx, d ? d[0] : 'EMPTY', px, py + 10, d ? C.teal : C.grey);     // ends a pixel above the buttons
+      else if (!d) G.textR(ctx, 'EMPTY', x + w - 3, py, C.grey);
+    } else {
+      statePic(sl, px, py, pw, ph);
+      var tx = side ? px + pw + 4 : px, ty = side ? py + 1 : py + ph + 2, tw = side ? x + w - 3 - tx : w - 6;
+      G.text(ctx, 'SLOT ' + sl.n, tx, ty, C.ink);
+      if (!d) G.text(ctx, 'EMPTY', tx, ty + 10, C.grey);
+      else if ((d[0].length + 1 + d[1].length) * 8 <= tw) G.text(ctx, d[0] + ' ' + d[1], tx, ty + 10, C.teal);
+      else if (side) { G.text(ctx, d[0], tx, ty + 10, C.teal); G.text(ctx, d[1], tx, ty + 20, C.teal); }
+      else { G.textR(ctx, d[1], tx + tw, ty, C.teal); G.text(ctx, d[0], tx, ty + 10, C.teal); }
+    }
+    var by = y + h - 15, bw = Math.floor((w - 9) / 2);
+    stateButton(sl, 'save', px, by, bw, live);
+    stateButton(sl, 'load', px + bw + 3, by, w - 9 - bw, live && !!sl.time);
+  }
+  function statePic(sl, x, y, w, h) {
+    if (!sl.time) {                                          // an empty slot: a dim frame with EMPTY
+      ctx.fillStyle = '#0c0614'; ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = '#3a2a4e'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      if (w >= 44 && h >= 10) G.textC(ctx, 'EMPTY', x + w / 2, y + Math.floor(h / 2) - 4, '#5a4a6e');
+      return;
+    }
+    ctx.fillStyle = '#000'; ctx.fillRect(x, y, w, h);
+    var im = slotThumb(sl), c = thumbCache[sl.n];
+    if (im) {                                                // the whole picture in its own shape
+      var s = Math.min(w / im.width, h / im.height), dw = Math.max(1, Math.round(im.width * s)), dh = Math.max(1, Math.round(im.height * s));
+      ctx.drawImage(im, x + Math.round((w - dw) / 2), y + Math.round((h - dh) / 2), dw, dh);
+    } else if (c && c.none) G.textC(ctx, w >= 60 ? 'Shantae' : 'S', x + w / 2, y + Math.floor(h / 2) - 4, '#5a3a6a');   // no picture: the logo, dimmed
+  }
+  function stateButton(sl, what, x, y, w, on) {
+    var armed = !!(slotArm && slotArm.t && slotArm.n === sl.n && slotArm.what === what);
+    ctx.fillStyle = armed ? C.red : on ? C.sel : '#1a0c24'; ctx.fillRect(x, y, w, 12);
+    ctx.fillStyle = armed ? C.dred : on ? C.red : '#2a1838'; ctx.fillRect(x, y + 11, w, 1);
+    G.textC(ctx, armed ? 'SURE?' : what === 'save' ? 'SAVE' : 'LOAD', x + w / 2, y + 2, armed ? '#0c0418' : on ? C.white : '#4a3858');
+    tap(x, y, w, 12, function () {
+      if (!on) { slotArm = null; return; }                   // dim: nothing, but it still disarms
+      if ((what === 'load' || sl.time) && !armed) { slotArm = { n: sl.n, what: what, t: Date.now() }; optMsgT = 0; return; }
+      slotArm = null;
+      if (what === 'save') { var ok = N.saveSlot(sl.n); delete thumbCache[sl.n]; optMsg = ok ? 'SAVED TO SLOT ' + sl.n : 'SAVE FAILED'; optMsgT = tickN + 30; return; }
+      if (!N.loadSlot(sl.n)) { optMsg = 'LOAD FAILED'; optMsgT = tickN + 30; return; }
+      optMsg = 'LOADED SLOT ' + sl.n; optMsgT = tickN + 30;
+      if (N.panelOn && N.panelOn() && N.panel) N.panel(false);       // a load closes the sheet
+      else if (N.overlay && N.overlay() && N.close) N.close();
+    });
+    buttons[buttons.length - 1].slot = true;                     // any other button clears the arm (pointerdown)
   }
   function button(label, x, y, w, fn) {
     ctx.fillStyle = C.sel; ctx.fillRect(x, y, w, 12);
@@ -892,19 +1195,21 @@
     var on = !!(N && N.ff && N.ff(-1));
     ctx.fillStyle = on ? C.sel : '#1a0c24'; ctx.fillRect(x + 1, y, w - 2, h); ctx.fillStyle = on ? C.gold : C.dred; ctx.fillRect(x + 1, y, w - 2, 1);
     ctx.fillStyle = on ? C.gold : C.lgrey;
-    var gx = x + Math.floor((w - 8) / 2), gy = y + Math.floor((h - 7) / 2);
-    FF.forEach(function (r, j) { for (var i = 0; i < 8; i++) if (r[i] === '#') ctx.fillRect(gx + i, gy + j, 1, 1); });
+    var s = BIG > 1 ? 2 : 1, gx = x + Math.floor((w - 8 * s) / 2), gy = y + Math.floor((h - 7 * s) / 2);   // LINK BUTTONS: at 2x
+    FF.forEach(function (r, j) { for (var i = 0; i < 8; i++) if (r[i] === '#') ctx.fillRect(gx + i * s, gy + j * s, s, s); });
     tap(x, y, w, h, function () { N.ff(2); });
   }
   function drawTabs() {
-    var hasFF = (DUAL || RA) && N && N.ff, ffW = hasFF ? 28 : 0;
-    var x0 = layout.tabX, y = layout.tabY, w = Math.floor((W - x0 - ffW) / tabs.length);
+    var hasFF = (DUAL || RA) && N && N.ff, cell = Math.round(28 * BIG), ffW = hasFF ? cell : 0;
+    var tools = BIG > 1 ? 2 * cell : 0;                   // LINK BUTTONS: the note and the gear are cells here, not at the panel's corner
+    var x0 = layout.tabX, y = layout.tabY, w = Math.floor((W - x0 - ffW - tools) / tabs.length);
     if (hasFF) ffButton(W - ffW, y, ffW, H - y);
+    if (tools) { noteButton(W - ffW - tools, y, cell, H - y, true); gearButton(W - ffW - cell, y, cell, H - y, true); }
     tabs.forEach(function (t, i) {
       var sel = t === tab, x = x0 + i * w, nm = TAB_NAMES[t][0].length * 8 <= w - 4 ? TAB_NAMES[t][0] : TAB_NAMES[t][1];
       ctx.fillStyle = sel ? C.sel : '#1a0c24'; ctx.fillRect(x + 1, y, w - 2, H - y);
       ctx.fillStyle = sel ? C.gold : C.dred; ctx.fillRect(x + 1, y, w - 2, 1);
-      G.textC(ctx, nm, x + w / 2, y + 5, sel ? C.white : C.lgrey);
+      G.textC(ctx, nm, x + w / 2, BIG > 1 ? y + Math.floor((H - y - 7) / 2) : y + 5, sel ? C.white : C.lgrey);
       tap(x, y, w, H - y, function () { tab = t; save('sd.tab', t); });
     });
   }
@@ -949,36 +1254,48 @@
   }
   function drawPage() {
     buttons = [];
-    if (!st) {
+    // the title screen and file select (0.47 / Link 0.14): no game in memory yet (not in play and no hearts, as the 3DS
+    // port), so the waiting screen instead of an empty status. The gear still opens OPTIONS (state slots).
+    var waiting = !!st && !st.inGame && !st.maxHearts && !credits;
+    if (!st || (waiting && tab !== 'options')) {
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-      if (RA) { raIdle(); return; }
-      idle(DUAL ? 'WAITING FOR THE GAME' : 'SHANTAE DUAL ONLY', DUAL ? 'START OR CONTINUE A GAME' : '');
+      if (RA && !st) { raIdle(); return; }
+      idle(DUAL || RA ? 'WAITING FOR THE GAME' : 'SHANTAE DUAL ONLY', DUAL || RA ? 'START OR CONTINUE A GAME' : '');
+      if (waiting && BIG > 1) { var gw = Math.round(28 * BIG); gearButton(W - 4 - gw, 4, gw, Math.round(16 * BIG), true); }   // no tab bar here
+      else if (waiting) gearButton(layout.pane.x + Math.floor(layout.pane.w / 8) * 8 - 20, layout.pane.y - 2);
       if (DUAL && N.overlay && N.overlay()) { button('BACK TO GAME', W / 2 - 50, H - 30, 100, function () { N.close(); }); }
       return;
     }
     ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
     if (credits) { endingCard(); return; }
     sigBox = null;
-    if (layout.side) { var sp = panel(layout.side.x, layout.side.y, layout.side.w, layout.side.h, 'SHANTAE'); drawStatus(sp); }
+    if (layout.side && !waiting) { var sp = panel(layout.side.x, layout.side.y, layout.side.w, layout.side.h, 'SHANTAE'); drawStatus(sp); }
     var title = { status: 'SHANTAE', items: 'ITEMS', dances: 'DANCES', world: worldView === 'map' ? 'MAP' : 'SIGNPOSTS', list: 'PROGRESS', options: 'OPTIONS' }[tab];
     var extra = null;
     if (tab === 'world' && worldView === 'map' && window.ShantaeMap) {     // the map's panel is named after the place,
       var left = ((st.night ? 0x10000 : 0x8000) - st.time) / 4;            // then the time to dusk / dawn (0.14)
-      var tcol = st.night ? C.purple : C.gold;
-      extra = [(st.night ? 'DAWN IN ' : 'DUSK IN ') + mmss(left), tcol,
-               dayIcon(st.night, st.night ? C.moon : C.sun), function () { ShantaeMap.card('night'); }];   // 0.24: tap the timer: night card
-      var nm = ShantaeMap.title(), mx = Math.floor((layout.pane.w - 64) / 8) - extra[0].length - 3;
+      var tcol = st.night ? C.purple : C.gold, tt = (st.night ? 'DAWN IN ' : 'DUSK IN ') + mmss(left);
+      // Dual 0.59: a name that doesn't fit drops the timer's words first (the sun or moon says which), then is cut. The room
+      // runs from the title's start to the note (with LINK BUTTONS the gear and note are in the tab bar: to the frame's corner)
+      var nm = ShantaeMap.title(), room = Math.floor((Math.floor(layout.pane.w / 8) * 8 - (BIG === 1 ? 54 : 20)) / 8) - 3;
+      if (nm && nm.length > room - tt.length) tt = mmss(left);
+      extra = [tt, tcol, dayIcon(st.night, st.night ? C.moon : C.sun), function () { ShantaeMap.card('night'); }];   // 0.24: tap the timer: night card
+      var mx = room - tt.length;
       if (nm) title = nm.length > mx ? nm.substr(0, Math.max(4, mx - 1)) + '.' : nm;
     }
     var p = panel(layout.pane.x, layout.pane.y, layout.pane.w, layout.pane.h, title, extra);
-    gearButton(layout.pane.x + Math.floor(layout.pane.w / 8) * 8 - 20, layout.pane.y - 2);
-    noteButton(layout.pane.x + Math.floor(layout.pane.w / 8) * 8 - 40, layout.pane.y - 2);
+    var bst = bossStrip();                               // Dual 0.59: the small boss bars' strip, under the view
+    if (bst) p = { x: p.x, y: p.y, w: p.w, h: p.h - bst };
+    if (BIG === 1) {                                     // LINK BUTTONS: they're in the tab bar instead
+      gearButton(layout.pane.x + Math.floor(layout.pane.w / 8) * 8 - 20, layout.pane.y - 2);
+      noteButton(layout.pane.x + Math.floor(layout.pane.w / 8) * 8 - 40, layout.pane.y - 2);
+    }
     if (tab === 'status') drawStatus(p);
     else if (tab === 'dances') drawDances(p);
     else if (tab === 'world') drawWorld(p);
     else if (tab === 'list') drawProgress(p);
     else if (tab === 'options') drawOptions(p);
-    drawBoss();
+    drawBoss(p);
     drawTabs();
     danceTick();
     if (dancePop) drawDancePop();
@@ -995,15 +1312,32 @@
       try { cv.setPointerCapture(e.pointerId); } catch (x) {}
       draw(); return;
     }
-    for (var i = buttons.length - 1; i >= 0; i--) {
-      var b = buttons[i];
-      if (q[0] >= b.x && q[0] < b.x + b.w && q[1] >= b.y && q[1] < b.y + b.h) {
-        if (b.drag) { drag = { b: b, x0: q[0], y0: q[1], x: q[0], y: q[1], moved: false }; try { cv.setPointerCapture(e.pointerId); } catch (x) {} return; }
-        b.fn(); draw(); return;
-      }
+    var b = null, bi = -1;
+    for (var i = buttons.length - 1; i >= 0 && !b; i--) {
+      var c = buttons[i];
+      if (q[0] >= c.x && q[0] < c.x + c.w && q[1] >= c.y && q[1] < c.y + c.h) { b = c; bi = i; }
+    }
+    if (BIG > 1 && !(b && small(b))) b = nearSmall(q, bi) || b;   // LINK BUTTONS: a near miss of a small button is a tap on it
+    if (b) {
+      if (DUAL && !RA && !b.slot) slotArm = null;                 // save cards: tapping any other button disarms
+      if (b.drag) { drag = { b: b, x0: q[0], y0: q[1], x: q[0], y: q[1], moved: false }; try { cv.setPointerCapture(e.pointerId); } catch (x) {} return; }
+      b.fn(); draw(); return;
     }
     slotArm = null;
   });
+  function small(b) { return b.w < 20 || b.h < 20; }
+  /** The small button nearest a tap within 4 * BIG page pixels: for a tap that hit no small button (none at all, or only
+   *  a big area such as the map or a pop-up's background). Only buttons drawn over what the tap hit (index above `over`)
+   *  count, so a pop-up keeps the page under it out of reach. The topmost wins a tie. */
+  function nearSmall(q, over) {
+    var best = null, bd = 4 * BIG + 0.5;
+    for (var i = buttons.length - 1; i > over; i--) {
+      var c = buttons[i]; if (!small(c)) continue;
+      var d = Math.max(c.x - q[0], 0, q[0] - (c.x + c.w - 1), c.y - q[1], q[1] - (c.y + c.h - 1));
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
   cv.addEventListener('pointermove', function (e) {
     if (drawing && e.pointerId === drawing.id) {
       var p = logical(e); sigPlot(drawing.x, drawing.y, p[0], p[1]); drawing.x = p[0]; drawing.y = p[1]; draw(); return;

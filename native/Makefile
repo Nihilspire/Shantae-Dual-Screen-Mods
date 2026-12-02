@@ -5,6 +5,10 @@ CORE_DIR := $(GAMBATTE)/libgambatte/src
 include $(GAMBATTE)/Makefile.common
 TARGET ?= android
 ROOT := $(abspath ..)
+# make can't use paths with spaces (this folder has had them since the Nov 2026 move), so use the relative path then
+ifneq ($(words $(ROOT)),1)
+ROOT := ..
+endif
 OBJDIR := $(ROOT)/out/$(TARGET)/obj
 LIBCXX := $(HOME)/src/libcxx
 ifeq ($(TARGET),android)
