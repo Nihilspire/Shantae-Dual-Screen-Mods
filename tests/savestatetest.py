@@ -36,8 +36,9 @@ def check(where, ok, what=''):
 def init(mode, saveOk=True, loadOk=True):
     now = int(time.time() * 1000)
     return """
+try { localStorage.setItem('sd.menuTour', '1'); localStorage.setItem('sd.tour', '1'); } catch (e) {}   // 0.62: the tours seen
 var S = {aspect:'square',bezels:true,integer:false,color:'lcd',touch:'auto',padOpacity:70,split:'auto',swap:false,side:false,useExternal:true,layout:'second',skipLauncher:false,audio:true,gbaMode:true,overclock:true,music:false};
-window.__slots = [{n:1,time:%d},{n:2,time:0},{n:3,time:%d},{n:4,time:0}];
+window.__slots =[{n:1,time:%d},{n:2,time:0},{n:3,time:%d},{n:4,time:0}];
 window.__thumbs = {1:'%s', 3:'%s'}; window.__calls = [];
 window.Host = { info: function () { return JSON.stringify({version:'0.60', mode:'%s', rom:{present:true,ok:true,crc:'e994b59b'}, auto:true, settings:S,
     screens:{how:'hinge'}, linkShown:true, slots:window.__slots}); },

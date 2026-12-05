@@ -24,6 +24,7 @@ def video(d):
 
 def mock(d0):
     return """
+try { localStorage.setItem('sd.tour', '1'); } catch (e) {}     // Dual 0.62: the Link screen's tour seen
 var ROMALL = '%s', romBin = atob(ROMALL);
 var D = '%s', V = %s, FONT = '%s';
 var bin = atob(D), mem = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) mem[i] = bin.charCodeAt(i);

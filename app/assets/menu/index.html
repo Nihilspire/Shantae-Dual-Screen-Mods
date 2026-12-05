@@ -7,10 +7,13 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
   canvas { display: block; width: 100vw; height: 100vh; image-rendering: pixelated; image-rendering: crisp-edges; }
+  /* RetroAchievements' badges (0.61): over the menu at the screen's own pixels, drawn smooth; taps go through */
+  #pics { position: fixed; left: 0; top: 0; pointer-events: none; image-rendering: auto; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<canvas id="pics"></canvas>
 <script src="gbgfx.js"></script>
 <script src="music.js"></script>
 <script src="menu.js"></script>

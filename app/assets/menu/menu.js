@@ -35,7 +35,7 @@
   }
   window.onAssets = function () { refreshInfo(); build(); draw(); music(); };
   window.onExtract = function (p) { info.extractPct = p; draw(); };
-  window.refresh = function () { refreshInfo(); build(); draw(); music(); };
+  window.refresh = function () { refreshInfo(); if (page === 'ach') loadAch(); build(); draw(); music(); };   // 0.61: the list read again
   window.show = function (mode) { refreshInfo(); page = 'main'; sel = 0; scroll = 0; confirm = null; thumbs = {}; arm = null; stMsg = ''; build(); draw(); music(); };
   window.toast = function (m) { toastMsg = m; toastT = tick + 40; draw(); };
   window.onRebind = function () { waiting = -1; loadBinds(); build(); draw(); };
@@ -44,6 +44,7 @@
     var r = innerWidth / Math.max(1, innerHeight);
     if (r >= 1) { H = 240; W = Math.max(256, Math.round(240 * r)); } else { W = 256; H = Math.round(256 / r); }
     cv.width = W; cv.height = H; ctx.imageSmoothingEnabled = false;
+    if (pv) { var dpr = window.devicePixelRatio || 1; pv.width = Math.max(1, Math.round(innerWidth * dpr)); pv.height = Math.max(1, Math.round(innerHeight * dpr)); }
     draw();
   }
   addEventListener('resize', resize);
@@ -66,6 +67,7 @@
       if (pause) {
         rows.push({ label: 'RESUME', fn: function () { H0.resume(); } });
         rows.push({ label: 'SAVE STATES', fn: function () { go('states'); } });     // 0.60: one page, SAVE and LOAD on each card
+        if (raSet()) rows.push({ label: 'ACHIEVEMENTS', fn: openAch });                // 0.61: while a set is loaded
         if (!info.linkShown) rows.push({ label: 'LINK SCREEN', fn: function () { H0.showLink(true); } });
         rows.push({ label: 'SETTINGS', fn: function () { go('settings'); } });
         rows.push({ label: 'RESET', fn: function () { ask('RESET THE GAME?', function () { H0.reset(); }); } });
@@ -77,6 +79,7 @@
         } });
         if (rom.present) rows.push({ label: 'LOAD STATE', fn: function () { go('states'); } });    // the same page, SAVE dim
         else rows.push({ label: 'SELECT ROM', fn: function () { H0.pickRom(); } });
+        if (rom.present && raSet()) rows.push({ label: 'ACHIEVEMENTS', fn: openAch });  // 0.61: the set stays after a game
         rows.push({ label: 'SETTINGS', fn: function () { go('settings'); } });
         rows.push({ label: 'EXIT', fn: function () { H0.exit(); } });
       }
@@ -89,8 +92,22 @@
       sub('SOUND', 'sound');
       sub('GAMEPLAY', 'gameplay');
       if (info.recomp) sub('RECOMP', 'recomp');
+      // 0.61: RetroAchievements, softcore, off at first (Dual Playbook 13); the row says whether it's on, and opens its page
+      if (info.ra) rows.push({ label: 'RETROACHIEVEMENTS', value: onoff(info.ra.on), nav: true, fn: function () { go('ra'); } });
       sub('SYSTEM', 'system');
       backRow();
+    } else if (page === 'ra') {
+      // RETROACHIEVEMENTS (0.61, Wario Land 2 Dual 0.14's page): LOG IN opens the app's own box for the name and password
+      // (the password never comes to this page); only the token RetroAchievements gives back is kept.
+      var ra = info.ra || {};
+      opt('RETROACHIEVEMENTS', onoff(ra.on), function () { H0.raOn(!ra.on); });
+      if (ra.user) rows.push({ label: 'LOG OUT', fn: function () { H0.raLogout(); } });
+      else rows.push({ label: ra.state === 'busy' ? 'LOGGING IN...' : 'LOG IN', dim: ra.state === 'busy', fn: function () { if (ra.state !== 'busy') H0.raLogin(); } });
+      if (raSet()) rows.push({ label: 'ACHIEVEMENTS', value: '>', fn: openAch });
+      backRow();
+      raLines().forEach(function (l) { rows.push({ head: l[0], note: true, c: l[1] }); });
+    } else if (page === 'ach') {
+      // drawn and driven by achPage() / achPad(): the list and BACK, no rows
     } else if (page === 'recomp') {               // the recomp's changes to the game, on as upstream has them
       [['input_lag', 'LESS INPUT LAG'], ['smooth_moves', 'SMOOTH MOVES'], ['air_speed', 'AIR SPEED B'], ['fast_crawl', 'FAST CRAWL'],
        ['smooth_forms', 'SMOOTH FORMS'], ['easy_dance', 'EASY DANCE'], ['quick_steps', 'QUICK STEPS'], ['safe_transform', 'SAFE TRANSFORM']].forEach(function (o) {
@@ -159,6 +176,8 @@
           ask('RECORD IT AGAIN?', function () { H0.extractAgain(); });
         } });
       }
+      // the launcher's tour again (0.62), from the launcher only: it is about the launcher's rows
+      if (info.mode !== 'pause') rows.push({ label: 'APP TOUR', value: 'GO', fn: function () { stack = []; page = 'main'; sel = 0; scroll = 0; tourAt = 0; tourAsked = true; } });
       rows.push({ head: 'SHANTAE DUAL ' + (info.version || ''), note: true });
       backRow();
     } else if (page === 'dev') {
@@ -214,6 +233,298 @@
   }
   function ask(q, fn) { confirm = { q: q, fn: fn, sel: 1 }; }
 
+  // ------------------------------------------------------------------ RetroAchievements (0.61, Dual Playbook 13)
+  function raSet() { var r = info.ra; return !!(r && r.on && r.game); }
+  function listCols() { return Math.floor(Math.min(W - 16, 232) / 8); }   // the settings list's width in letters
+  function wrapWords(s, n) {                                              // lines of at most n letters (a longer word is cut)
+    var out = [], line = '';
+    String(s || '').split(' ').forEach(function (w) {
+      if (!w) return;
+      while (w.length > n) { if (line) { out.push(line); line = ''; } out.push(w.substr(0, n)); w = w.substr(n); }
+      var t = line ? line + ' ' + w : w;
+      if (t.length <= n) line = t; else { out.push(line); line = w; }
+    });
+    if (line) out.push(line);
+    return out;
+  }
+  function wrapMax(s, n, max) {                                           // at most max lines, the last ending "..." if cut
+    var out = wrapWords(s, n);
+    if (max && out.length > max) {
+      out = out.slice(0, max);
+      var last = out[max - 1];
+      while (last.length + 3 > n && last.lastIndexOf(' ') > 0) last = last.substr(0, last.lastIndexOf(' '));   // at a word
+      if (last.length + 3 > n) last = last.substr(0, Math.max(0, n - 3));
+      out[max - 1] = last.replace(/[ ,.:;-]+$/, '') + '...';
+    }
+    return out;
+  }
+  /** The RETROACHIEVEMENTS page's lines under its rows, [text, colour]: who's logged in, the set, what's sent. The
+   *  playbook's middle dot is " - " here (the game's letters have none). RetroAchievements' own words come in the game's
+   *  letters (MainActivity.raJson, Ra.plain). */
+  function raLines() {
+    var r = info.ra || {}, up = function (s) { return String(s == null ? '' : s).toUpperCase(); }, l = [], n = listCols();
+    var add = function (s, c, most) { wrapMax(s, n, most || 6).forEach(function (t) { l.push([t, c || C.lgrey]); }); };
+    var said = function (e) { return up(e).replace(/[ .]+$/, ''); };   // RetroAchievements' own words
+    l.push(['', C.lgrey]);
+    if (r.user) add('LOGGED IN AS ' + up(r.user) + ' - ' + up(r.points) + ' POINTS', C.green, 2);
+    else if (r.state === 'busy') add('LOGGING IN' + (r.saved ? ' AS ' + up(r.saved) : '') + '...', C.white, 2);
+    else if (r.state === 'failed') add('COULD NOT LOG IN: ' + said(r.err) + '.', C.red, 3);
+    else if (r.err) add((/LOG IN AGAIN/.test(up(r.err)) ? '' : 'LOG IN AGAIN: ') + said(r.err) + '.', C.red, 3);   // as Ra.loginDone
+    else add('NOT LOGGED IN', C.lgrey);
+    if (r.on) {
+      if (r.game) add(up(r.game) + ': ' + r.unlocked + ' OF ' + r.total + ' UNLOCKED', C.gold, 2);
+      else if (r.loading) add('FETCHING THE ACHIEVEMENTS...', C.white);
+      else if (r.noSet) add('RETROACHIEVEMENTS HAS NO SET FOR THIS ROM', C.red);
+      else if (r.gameErr) add('NO ACHIEVEMENTS THIS GAME: ' + said(r.gameErr) + '. TRIED AGAIN WHEN YOU GO BACK TO THE GAME.', C.red, 4);
+      add('SOFTCORE ONLY - YOUR NAME, UNLOCKS AND THE GAME YOU PLAY GO TO RETROACHIEVEMENTS.ORG', C.lgrey);
+    } else add('OFF: NOTHING IS SENT TO RETROACHIEVEMENTS.ORG', C.lgrey);
+    return l;
+  }
+  // Ra.say's line: the page's own lines say the same while it's open, so a toast elsewhere. One that won't fit (RA's own
+  // words after it) is shortened to its start: the RETROACHIEVEMENTS page has the rest
+  window.say = function (m) {
+    m = String(m || '').toUpperCase();
+    var n = Math.max(8, Math.floor((W - 24) / 8));
+    if (m.length > n) m = /LOG IN AGAIN/.test(m) ? 'RETROACHIEVEMENTS: LOG IN' : m.indexOf(':') > 0 ? m.substr(0, m.indexOf(':')) : m;
+    if (m.length > n) m = m.substr(0, n);
+    refreshInfo(); build();
+    if (page !== 'ra') toast(m); else draw();
+  };
+
+  /* ACHIEVEMENTS (0.61, Dual Playbook 13; Wario Land 2 Dual 0.14's page): the loaded set's every achievement (Host.raList,
+   * Ra.achievementsJson), grouped as rc_client groups it for a player, in a window that scrolls (pad or finger). From the
+   * pause menu, the launcher (the set stays loaded after a game) and SETTINGS > RETROACHIEVEMENTS while a set is loaded.
+   * Up and down move a row (BACK after the last), left and right a group, B goes back. Each: RA's badge (dark and grey
+   * while locked, a gold edge once won), the title (gold once won) and its points, the description, then when it was
+   * unlocked or how far along, its kind, and how many players have it (only once it's unlocked). In the game's own frame,
+   * black inside so the gold and the light words read; RA's titles and descriptions keep their own case (the game's
+   * letters have lower case), the app's words are capitals. */
+  var ach = null, achSel = 0, achTop = 0, achWant = false, achLay = null, achView = null;
+  var LH = 10, BADGE = 32;                      // a line's step; a badge's side in game pixels (RA's are 64)
+  var BUCKETS = { 6: 'ACTIVE CHALLENGES', 5: 'RECENTLY UNLOCKED', 7: 'ALMOST THERE', 8: 'UNLOCKED, NOT SENT YET',
+    1: 'LOCKED', 4: 'UNOFFICIAL', 3: 'NOT CHECKED BY THIS APP', 2: 'UNLOCKED' };
+  var CORAL = '#f88870';
+  function loadAch() {
+    try { ach = H0.raList ? JSON.parse(H0.raList()) : null; } catch (e) { ach = null; }
+    if (ach && !Array.isArray(ach.list)) ach = null;
+    achLay = null;
+  }
+  function achN() { return ach ? ach.list.length : 0; }
+  function openAch() { loadAch(); go('ach'); achSel = 0; achTop = 0; achWant = true; }
+  function achGroups() {                        // the first row of each group
+    var g = [];
+    if (ach) ach.list.forEach(function (a, i) { if (!i || a.b !== ach.list[i - 1].b) g.push(i); });
+    return g;
+  }
+  function achPad(k) {
+    var n = achN(), g = achGroups();
+    if (k === 'back') { back(); return; }
+    if (k === 'ok') { if (achSel >= n) back(); return; }
+    if (k === 'up') achSel = (achSel + n) % (n + 1);
+    else if (k === 'down') achSel = (achSel + 1) % (n + 1);
+    else if (k === 'right') { var nx = g.filter(function (i) { return i > achSel; })[0]; achSel = nx === undefined ? n : nx; }
+    else if (k === 'left') { var pv0 = g.filter(function (i) { return i < achSel; }); achSel = pv0.length ? pv0[pv0.length - 1] : 0; }
+    achWant = true;
+  }
+  /** An achievement's status parts: when it was unlocked or how far along, its kind, and (only once unlocked) how many
+   *  players have it. */
+  function achStatus(a) {
+    var s = [], won = a.time > 0;
+    if (won) { var d = new Date(a.time * 1000); s.push('UNLOCKED ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear()); }
+    else if (a.b === 3) s.push('THIS APP CAN\'T CHECK IT');
+    else if (a.prog) s.push('PROGRESS ' + a.prog);
+    else s.push('LOCKED');
+    if (a.type === 1) s.push('MISSABLE');
+    else if (a.type === 2) s.push('PROGRESSION');
+    else if (a.type === 3) s.push('WIN CONDITION');
+    if (won && a.rarity > 0) s.push((a.rarity >= 10 ? Math.round(a.rarity) : (+a.rarity).toFixed(1)) + '% OF PLAYERS HAVE IT');
+    return s;
+  }
+  function wrapParts(parts, n, max) {           // a line broken only between the parts where each fits
+    var out = [], line = '';
+    parts.forEach(function (p, k) {
+      var piece = p + (k < parts.length - 1 ? ',' : ''), t = line ? line + ' ' + piece : piece;
+      if (!line || t.length <= n) line = t; else { out.push(line); line = piece; }
+    });
+    if (line) out.push(line);
+    return out.some(function (l) { return l.length > n; }) || out.length > max ? wrapMax(parts.join(', '), n, max) : out;
+  }
+  /** Every row's place in the list (game pixels from its top) for a list iw wide. The points sit at the title's right,
+   *  or first on the status line where that would leave the title under 12 letters a line. */
+  function achLayout(iw) {
+    if (achLay && achLay.iw === iw && achLay.ach === ach) return achLay;
+    var rowsA = [], y = 0, count = {}, tx = BADGE + 2 + 6, tw = iw - tx - 4, n = Math.floor(tw / 8);
+    if (ach) ach.list.forEach(function (a) { count[a.b] = (count[a.b] || 0) + 1; });
+    if (ach) ach.list.forEach(function (a, i) {
+      if (!i || a.b !== ach.list[i - 1].b) { rowsA.push({ kind: 'head', i: i, y: y, h: 13, text: (BUCKETS[a.b] || 'OTHER') + ': ' + count[a.b] }); y += 13; }
+      var pts = (+a.pts || 0) + (a.pts === 1 ? ' POINT' : ' POINTS'), side = n - pts.length - 1 >= 12;
+      var parts = achStatus(a);
+      if (!side) parts.unshift(pts);
+      var title = wrapMax(String(a.title || ''), side ? n - pts.length - 1 : n, 2);
+      var desc = wrapMax(String(a.desc || ''), n, 4), st = wrapParts(parts, n, 3);
+      var bar = a.prog && !(a.time > 0) ? 5 : 0;
+      var h = Math.max(3 + BADGE + 2 + 3, 4 + LH * (title.length + desc.length + st.length) + bar + 2);
+      rowsA.push({ kind: 'ach', i: i, y: y, h: h, title: title, desc: desc, st: st, pts: side ? pts : '', bar: bar, a: a });
+      y += h + 2;
+    });
+    achLay = { iw: iw, ach: ach, rows: rowsA, total: y, tx: tx, tw: tw };
+    return achLay;
+  }
+  /* RA's pictures: the kept files Ra.achievementsJson names (file:// URLs), loaded once each, drawn on #pics over the menu
+   * at the screen's full resolution (the menu's canvas is 240 game pixels high, which would make a 64-pixel badge a blur).
+   * Each is queued with its place in game pixels and the list's window as its clip; a picture not here yet leaves its dark
+   * square. finish() draws them, or clears the old ones, at the end of every page. */
+  var pv = document.getElementById('pics'), pctx = pv && pv.getContext ? pv.getContext('2d') : null, pics = [], picCache = {};
+  function picImg(u) {
+    // only the app's own kept pictures (file:///); on a page the tests serve over HTTP, their made-up /ra-test/ ones
+    if (!/^file:\/\/\//.test(u || '') && !(location.protocol === 'http:' && /^\/ra-test\/[\w-]+\.png$/.test(u || ''))) return null;
+    var im = picCache[u];
+    if (im !== undefined) return im || null;
+    picCache[u] = false;
+    var img = new Image();
+    img.onload = function () { picCache[u] = img; draw(); };
+    img.src = u;
+    return null;
+  }
+  /** A picture's square in game pixels: a 1-px edge (gold when won) round a dark well, the picture over it. */
+  function pic(u, x, y, s, won, grey, clip) {
+    ctx.fillStyle = won ? C.gold : '#5a4a6e'; ctx.fillRect(x, y, s + 2, s + 2);
+    ctx.fillStyle = '#0c0614'; ctx.fillRect(x + 1, y + 1, s, s);
+    if (u) pics.push({ u: u, x: x + 1, y: y + 1, s: s, grey: !!grey, clip: clip || null, shown: !!picImg(u) });
+  }
+  function drawPics() {
+    if (!pctx) return;
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    pctx.clearRect(0, 0, pv.width, pv.height);
+    if (!pics.length || confirm) return;
+    var sx = pv.width / W, sy = pv.height / H, tt = Math.ceil((toastMsg.length * 8 + 20) / 8);
+    var tb = toastT > tick ? [Math.round(W / 2 - tt * 4), H - 36, tt * 8, 24] : null;   // the toast's frame (finish)
+    pctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in pctx) pctx.imageSmoothingQuality = 'high';
+    pics.forEach(function (p) {
+      var im = picImg(p.u);
+      if (!im) return;
+      if (tb && p.x < tb[0] + tb[2] && p.x + p.s > tb[0] && p.y < tb[1] + tb[3] && p.y + p.s > tb[1]) return;   // under the toast
+      pctx.save();
+      if (p.clip) { pctx.beginPath(); pctx.rect(p.clip[0] * sx, p.clip[1] * sy, p.clip[2] * sx, p.clip[3] * sy); pctx.clip(); }
+      var x = Math.round(p.x * sx), y = Math.round(p.y * sy), w = Math.round((p.x + p.s) * sx) - x, h = Math.round((p.y + p.s) * sy) - y;
+      var canFilter = 'filter' in pctx;
+      if (p.grey && canFilter) pctx.filter = 'grayscale(1) brightness(0.55)';
+      pctx.drawImage(im, x, y, w, h);
+      if (p.grey && !canFilter) { pctx.fillStyle = 'rgba(12,6,20,0.55)'; pctx.fillRect(x, y, w, h); }
+      pctx.restore();
+    });
+  }
+  /** The summary under the heading: the set's title, its counts and SOFTCORE on one line where it fits; else the title
+   *  and SOFTCORE (the title cut to make room), then the counts, shorter where they don't fit (2/8 UNLOCKED - 5/30
+   *  POINTS, then the unlocks alone). SOFTCORE always shows. */
+  function achSummary() {
+    if (!ach) return [];
+    var cols = Math.floor((W - 8) / 8), t = String(ach.title || '').toUpperCase();
+    var counts = [ach.unlocked + ' OF ' + ach.total + ' UNLOCKED', ach.points + ' OF ' + ach.pointsTotal + ' POINTS'];
+    var one = (t ? [t] : []).concat(counts, ['SOFTCORE']).join(' - ');
+    if (one.length <= cols) return [one];
+    var l1 = t ? wrapMax(t, cols - 11, 1)[0] + ' - SOFTCORE' : 'SOFTCORE', l2 = counts.join(' - ');
+    if (l2.length > cols) l2 = ach.unlocked + '/' + ach.total + ' UNLOCKED - ' + ach.points + '/' + ach.pointsTotal + ' POINTS';
+    if (l2.length > cols) l2 = counts[0].substr(0, cols);
+    return [l1, l2];
+  }
+  function achPage() {
+    var cx = W / 2, n = achN(), icon = ach && ach.icon ? ach.icon : '';
+    var head = 'ACHIEVEMENTS', hs = head.length * 16 + (icon ? 30 : 0) <= W - 8 ? 2 : 1, hw = head.length * 8 * hs;
+    var hx = Math.round(cx - (hw + (icon ? 30 : 0)) / 2) + (icon ? 30 : 0), hy = hs === 2 ? 6 : 10;
+    if (icon) pic(icon, hx - 30, 2, 24, true, false, null);
+    G.text(ctx, head, hx + 1, hy + 1, C.dred, hs); G.text(ctx, head, hx, hy, C.gold, hs);
+    var sum = achSummary(), sy = 30;
+    sum.forEach(function (l, k) {                  // a shadow: on a narrow screen the line crosses the sky's moon
+      G.textC(ctx, l, cx + 1, sy + k * 10 + 1, '#000');
+      G.textC(ctx, l, cx, sy + k * 10, k || sum.length === 1 ? C.lgrey : C.white);
+    });
+    var backH = 14, backY = H - 4 - backH;
+    var bwT = Math.floor(Math.min(W - 8, 400) / 8), bx = Math.round(cx - bwT * 4), by = sy + Math.max(1, sum.length) * 10 + 4;
+    var bhT = Math.max(4, Math.floor((backY - 3 - by) / 8));
+    G.frame(ctx, bx, by, bwT, bhT, BOX);
+    var vx = bx + 8, vy = by + 8, vw = bwT * 8 - 16, vh = bhT * 8 - 16, iw = vw - 10;
+    achView = { x: vx, y: vy, w: vw, h: vh };
+    if (!n) {
+      wrapWords('NO ACHIEVEMENTS LOADED: START A GAME WITH RETROACHIEVEMENTS ON', Math.floor(vw / 8)).forEach(function (l, k) { G.textC(ctx, l, cx, vy + 6 + LH * k, C.lgrey); });
+    } else {
+      var lay = achLayout(iw);
+      if (achWant && achSel < n) {                                   // the picked row (and its group's heading) in view
+        var r0 = null, hd = null;
+        lay.rows.forEach(function (r) { if (r.kind === 'ach' && r.i === achSel) r0 = r; if (r.kind === 'head' && r.i === achSel) hd = r; });
+        if (r0) {
+          var top = (hd || r0).y, bot = r0.y + r0.h;
+          if (top < achTop) achTop = top;
+          else if (bot > achTop + vh) achTop = Math.min(top, bot - vh);
+        }
+      }
+      achWant = false;
+      achTop = Math.max(0, Math.min(achTop, Math.max(0, lay.total - vh)));
+      ctx.save(); ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
+      lay.rows.forEach(function (r) {
+        var y = vy + r.y - achTop;
+        if (y + r.h < vy || y > vy + vh) return;
+        if (r.kind === 'head') {
+          G.text(ctx, r.text, vx + 2, y + 2, C.gold);
+          ctx.fillStyle = C.dred; ctx.fillRect(vx + 2, y + 11, vw - 4, 1);
+          return;
+        }
+        var a = r.a, on = r.i === achSel, won = a.time > 0, dim = a.b === 3, x = vx + 10, x0 = x + lay.tx;
+        ctx.fillStyle = on ? 'rgba(90,42,120,0.75)' : 'rgba(58,24,88,0.45)'; ctx.fillRect(vx + 8, y, vw - 8, r.h);
+        if (on) { ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(vx + 8.5, y + 0.5, vw - 9, r.h - 1); cursor(vx, y + 4); }
+        pic(a.badge, x + 2, y + 3, BADGE, won, !won, [vx, vy, vw, vh]);
+        var yy = y + 4, seen = function () { return yy + 8 > vy && yy < vy + vh; };   // only the lines the window shows
+        r.title.forEach(function (l, k) {
+          if (seen()) {
+            G.text(ctx, l, x0, yy, won ? C.gold : dim ? C.grey : C.white);
+            if (!k && r.pts) G.textR(ctx, r.pts, x0 + lay.tw, yy, C.purple);
+          }
+          yy += LH;
+        });
+        r.desc.forEach(function (l) { if (seen()) G.text(ctx, l, x0, yy, dim ? C.grey : C.lgrey); yy += LH; });
+        r.st.forEach(function (l) {
+          var m = l.indexOf('MISSABLE'), c = won ? C.teal : '#a898c0';
+          if (!seen()) { /* off the window */ }
+          else if (m < 0) G.text(ctx, l, x0, yy, c);
+          else {                                                       // MISSABLE in coral, the rest round it
+            if (m) G.text(ctx, l.substr(0, m), x0, yy, c);
+            G.text(ctx, 'MISSABLE', x0 + m * 8, yy, CORAL);
+            if (m + 8 < l.length) G.text(ctx, l.substr(m + 8), x0 + (m + 8) * 8, yy, c);
+          }
+          yy += LH;
+        });
+        if (r.bar) {
+          var pct = Math.max(0, Math.min(100, +a.pct || 0)), bw2 = lay.tw - 2;
+          ctx.fillStyle = '#2a1838'; ctx.fillRect(x0, yy, bw2, 3);
+          ctx.fillStyle = C.gold; ctx.fillRect(x0, yy, Math.round(bw2 * pct / 100), 3);
+        }
+        (function (idx, ty, th) {
+          var t0 = Math.max(vy, ty), t1 = Math.min(vy + vh, ty + th);
+          if (t1 > t0) hit.push({ x: vx, y: t0, w: vw, h: t1 - t0, id: 'ach' + idx, fn: function () { achSel = idx; } });
+        })(r.i, y, r.h);
+      });
+      ctx.restore();
+      // more above or below: the font's v (upside down for above; its '^' is a bottle) on the frame's edge, on black
+      if (achTop > 0) { ctx.fillStyle = '#000'; ctx.fillRect(Math.round(cx) - 5, by, 10, 9); G.glyph(ctx, 0x76, Math.round(cx) - 4, by, C.gold, null, 1, false, true); }
+      if (achTop < lay.total - vh) { ctx.fillStyle = '#000'; ctx.fillRect(Math.round(cx) - 5, by + bhT * 8 - 9, 10, 9); G.glyph(ctx, 0x76, Math.round(cx) - 4, by + bhT * 8 - 9, C.gold); }
+    }
+    var bw3 = 64, bx3 = Math.round(cx - bw3 / 2), bon = achSel >= n;
+    ctx.fillStyle = bon ? C.sel : C.dpurple; ctx.fillRect(bx3, backY, bw3, backH);
+    ctx.strokeStyle = bon ? C.gold : C.dred; ctx.lineWidth = 1; ctx.strokeRect(bx3 + 0.5, backY + 0.5, bw3 - 1, backH - 1);
+    G.textC(ctx, 'BACK', cx, backY + 3, bon ? C.white : C.ink);
+    hit.push({ x: bx3, y: backY, w: bw3, h: backH, id: 'back', fn: function () { achSel = n; back(); } });
+  }
+  // tests: the ACHIEVEMENTS list as loaded and laid out, the row picked, the scroll, the pictures queued, the RA page's lines
+  window._achState = function () {
+    return { page: page, n: achN(), sel: achSel, top: achTop, view: achView, ach: ach, W: W, H: H, summary: achSummary(),
+             rows: achLay ? achLay.rows.map(function (r) { return { kind: r.kind, i: r.i, y: r.y, h: r.h, text: r.text, title: r.title, desc: r.desc, st: r.st, pts: r.pts }; }) : [],
+             pics: pics.map(function (p) { return { u: p.u, x: p.x, y: p.y, s: p.s, grey: p.grey, shown: !!picImg(p.u) }; }),
+             raLines: raLines(), rows0: rows.map(function (r) { return r.label || r.head || ''; }),
+             values: rows.map(function (r) { return r.value || ''; }), sel0: sel,
+             hits: hit.map(function (b) { return [b.id || '', b.x, b.y, b.w, b.h]; }) };
+  };
+
   // ------------------------------------------------------------------ input
   // Konami code on the launcher's main screen (up up down down left right left right B A) shows or hides the playtest
   // codes. Hidden, they are also switched off.
@@ -251,6 +562,11 @@
   window.pad = function (k) {
     Mu.resume();
     if (info.extracting) { refreshInfo(); draw(); return; }
+    if (tourOn() && !confirm) {                                      // the tour (0.62): A or right NEXT, B BACK (SKIP on the first), left BACK
+      if (k === 'ok' || k === 'right') tourStep(1);
+      else if (k === 'back' || (k === 'left' && tourAt > 0)) tourStep(-1);
+      refreshInfo(); build(); draw(); return;
+    }
     if (konami(k)) { refreshInfo(); build(); draw(); return; }      // the final A doesn't also pick a menu item
     if (confirm) {
       if (k === 'left' || k === 'right' || k === 'up' || k === 'down') confirm.sel ^= 1;
@@ -260,12 +576,13 @@
     }
     if (waiting >= 0) { if (k === 'back') back(); draw(); return; }
     if (page === 'states') { statesPad(k); refreshInfo(); build(); draw(); return; }
+    if (page === 'ach') { achPad(k); draw(); return; }                // 0.61: a pad move only moves the mark
     if (k === 'up' || k === 'down') {
       var d = k === 'up' ? -1 : 1, i = sel;
       do { i = (i + d + rows.length) % rows.length; } while (rows[i].head && i !== sel);
       sel = i;
     } else if (k === 'ok') { var r = rows[sel]; if (r && r.fn) r.fn(1); }
-    else if (k === 'left' || k === 'right') { var r2 = rows[sel]; if (r2 && r2.value && r2.value !== '>' && r2.value !== 'GO' && r2.fn && page !== 'main') r2.fn(k === 'left' ? -1 : 1); }
+    else if (k === 'left' || k === 'right') { var r2 = rows[sel]; if (r2 && r2.value && r2.value !== '>' && r2.value !== 'GO' && !r2.nav && r2.fn && page !== 'main') r2.fn(k === 'left' ? -1 : 1); }
     else if (k === 'back') back();
     refreshInfo(); build(); draw();
   };
@@ -284,8 +601,9 @@
   var startY = null;
   cv.addEventListener('touchstart', function (e) { startY = e.touches[0].clientY; }, { passive: true });
   cv.addEventListener('touchmove', function (e) {
-    if (startY == null) return;
+    if (startY == null || tourOn()) return;                           // the tour's frame stays on its row
     var dy = (e.touches[0].clientY - startY) * H / innerHeight;
+    if (page === 'ach') { if (Math.abs(dy) >= 1) { achTop = Math.max(0, achTop - Math.round(dy)); startY = e.touches[0].clientY; draw(); } return; }   // by the pixel
     if (Math.abs(dy) > 12) { scroll = Math.max(0, scroll - Math.sign(dy)); startY = e.touches[0].clientY; draw(); }
   }, { passive: true });
 
@@ -334,8 +652,8 @@
   }
 
   function draw() {
-    hit = [];
-    if (info.extracting) { drawExtract(); return; }
+    hit = []; pics = [];
+    if (info.extracting) { drawExtract(); drawPics(); return; }
     ctx.drawImage(skyline(), 0, 0);
     stars.forEach(function (st) {
       var ph = (tick + st[3]) % 48;
@@ -346,6 +664,7 @@
         if (ph > 14 && ph < 22) { ctx.fillRect(sx - 1, sy, 3, 1); ctx.fillRect(sx, sy - 1, 1, 3); }
       }
     });
+    if (page === 'ach') { achPage(); finish(); return; }              // 0.61: its own heading
     var cx = W / 2, y = page === 'states' ? 6 : 12;
     if (page === 'main' && info.mode !== 'pause') {
       G.textC(ctx, 'Shantae', cx + 2, y + 6, C.dred, 3);
@@ -355,16 +674,19 @@
       var rom = info.rom || {};
       var romLine = !rom.present ? 'NO ROM SELECTED' : rom.ok ? 'SHANTAE (USA) - OK' : 'UNKNOWN ROM ' + (rom.crc || '').toUpperCase();
       G.textC(ctx, romLine, cx, y, !rom.present ? C.red : rom.ok ? C.green : C.yellow);
+      tourBox = { rom: [Math.round(cx - romLine.length * 4) - 6, y - 3, romLine.length * 8 + 12, 13], rows: {}, how: null };   // the tour's frames (0.62)
       y += 14;
     } else {
       var title = { main: 'PAUSE', states: 'SAVE STATES', settings: 'SETTINGS', display: 'DISPLAY', screens: 'SCREENS',
                     controls: 'CONTROLS', buttons: 'CONTROLLER', sound: 'SOUND', gameplay: 'GAMEPLAY', system: 'SYSTEM',
-                    dev: 'PLAYTEST CODES', warp: 'ROOM WARP' }[page] || '';
-      G.textC(ctx, title, cx + 1, y + 1, C.dred, 2);
-      G.textC(ctx, title, cx, y, C.gold, 2);
+                    dev: 'PLAYTEST CODES', warp: 'ROOM WARP', ra: 'RETROACHIEVEMENTS' }[page] || '';
+      var ts = title.length * 16 <= W - 8 ? 2 : 1;                 // RETROACHIEVEMENTS is too wide at 2 on 256
+      G.textC(ctx, title, cx + 1, y + 1 + (ts === 1 ? 4 : 0), C.dred, ts);
+      G.textC(ctx, title, cx, y + (ts === 1 ? 4 : 0), C.gold, ts);
       y += 24;
     }
     if (page === 'states') { statesPage(y); finish(); return; }
+    if (page === 'main') tourCursor();                               // the row a tour step is about gets the cursor (0.62)
     var centered = page === 'main', rowH = centered ? 16 : 12;
     if (page === 'settings') rowH = 14;
     var foot = page === 'main' && info.mode !== 'pause' ? 26 : 8;
@@ -382,15 +704,16 @@
     var x0 = Math.round(cx - listW / 2);
     for (var i = scroll; i < rows.length && i < scroll + visible; i++) {
       var r = rows[i], yy = y + (i - scroll) * rowH, on = i === sel;
-      if (r.note) { G.textC(ctx, r.head, cx, yy + 2, C.grey); continue; }
+      if (r.note) { G.textC(ctx, r.head, cx, yy + 2, r.c || C.grey); continue; }
       if (r.head) { G.text(ctx, r.head, x0, yy + 2, C.purple); continue; }
       if (centered) {
         if (on) { var bw = r.label.length * 8 + 36; ctx.fillStyle = C.sel; ctx.fillRect(Math.round(cx - bw / 2), yy - 2, bw, rowH - 3); }
         G.textC(ctx, r.label, cx, yy + 2, on ? C.white : C.ink);
         if (on) cursor(Math.round(cx - r.label.length * 4) - 14, yy + 2);
+        if (info.mode !== 'pause') tourBox.rows[r.label] = [Math.round(cx - (r.label.length * 8 + 36) / 2), yy - 2, r.label.length * 8 + 36, rowH - 3];   // the cursor's band
       } else {
         if (on) { ctx.fillStyle = C.sel; ctx.fillRect(x0 - 2, yy, listW + 4, rowH - 1); }
-        G.text(ctx, r.label, x0 + 10, yy + 2, on ? C.white : C.ink);
+        G.text(ctx, r.label, x0 + 10, yy + 2, r.dim ? (on ? C.lgrey : C.grey) : on ? C.white : C.ink);
         if (on) cursor(x0, yy + 2);
         if (r.value) {
           var v = r.value, maxc = Math.floor((listW - r.label.length * 8 - 26) / 8);
@@ -410,9 +733,17 @@
       var sc = info.screens || {};
       G.text(ctx, 'v' + (info.version || ''), 4, H - 10, C.lgrey);
       var how = { hinge: 'DUAL SCREEN', split: 'SPLIT', external: '2ND DISPLAY', side: 'SIDE PANEL', single: 'ONE SCREEN' }[sc.how] || '';
-      G.textR(ctx, how + (sc.source ? ' (' + String(sc.source).toUpperCase() + ')' : ''), W - 4, H - 10, C.lgrey);
-      if (sc.size) G.textR(ctx, String(sc.model || '').toUpperCase().substr(0, 14) + ' ' + sc.size, W - 4, H - 20, C.grey);
+      var howLine = how + (sc.source ? ' (' + String(sc.source).toUpperCase() + ')' : ''), sizeLine = String(sc.model || '').toUpperCase().substr(0, 14) + ' ' + sc.size;
+      G.textR(ctx, howLine, W - 4, H - 10, C.lgrey);
+      if (sc.size) G.textR(ctx, sizeLine, W - 4, H - 20, C.grey);
+      if (tourBox.rows) {                                            // the tour (0.62): its frame round these lines; it starts once, by itself
+        var hw = Math.max(howLine.length, sc.size ? sizeLine.length : 0) * 8 + 6;
+        tourBox.how = how ? [W - 4 - hw + 3, sc.size ? H - 22 : H - 12, hw, sc.size ? 21 : 11] : null;
+      }
+      if (tourAt < 0 && !tourAsked && !tourSeen() && !confirm) { tourAsked = true; tourAt = 0; }
     }
+    tourCard = null;
+    if (tourOn() && !confirm) drawTour();
     if (confirm) drawConfirm();
     if (toastT > tick) {
       var tw = Math.ceil((toastMsg.length * 8 + 20) / 8);
@@ -420,6 +751,7 @@
       G.frame(ctx, tx, H - 36, tw, 3, BOX);
       G.textC(ctx, toastMsg, cx, H - 28, C.ink);
     }
+    drawPics();                                                  // RA's pictures over it all, sharp (0.61), or none
   }
 
   // ------------------------------------------------------------------ SAVE STATES (0.60, Dual Playbook 12-save-states.md)
@@ -561,6 +893,98 @@
     hit.push({ x: x, y: y + 20, w: w / 2, h: 24, fn: function () { var c = confirm; confirm = null; c.fn(); } });
     hit.push({ x: x + w / 2, y: y + 20, w: w / 2, h: 24, fn: function () { confirm = null; } });
   }
+
+  // ------------------------------------------------------------------ the launcher's tour (0.62)
+  /* The user (Dec 4): "Let's add an app tour to both the in game link screen and the launcher. Make sure it shows where to
+   * tap, what a screen does etc." The Dual Playbook's tour (Xenogears, Secret of Mana Dual 0.30): a card with SKIP (BACK
+   * after the first) and NEXT (DONE on the last), and a gold frame (#ffd23c) round the part it talks about, the rest dimmed;
+   * the card goes in the bigger room above or below the frame, and the cursor moves to the row a step is about. Pad: A or
+   * right NEXT, B BACK (SKIP on the first), left BACK. It shows once, the first time the launcher does (localStorage
+   * sd.menuTour: the menu shares the Link page's file:// origin), and APP TOUR under SETTINGS > SYSTEM shows it again. The
+   * steps follow the launcher's rows: with no ROM the ROM's step says the app needs it, and SELECT ROM's that START and
+   * LOAD STATE come once it's picked. The Link screen has its own tour (link.js). Words: whole sentences, in the game's
+   * letters (it has lower case), the app's buttons and rows in capitals as they read on the screen. */
+  var tourAt = -1, tourAsked = false, tourBox = {}, tourCard = null, tourN = 0, TOUR_KEY = 'sd.menuTour';
+  function tourSeen() { try { return localStorage.getItem(TOUR_KEY) === '1'; } catch (e) { return false; } }
+  function tourOn() { return tourAt >= 0 && page === 'main' && info.mode !== 'pause' && !info.extracting; }
+  function tourEnd() { tourAt = -1; try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {} sel = firstSelectable(); }
+  function tourStep(d) {
+    if (tourAt + d < 0 || tourAt + d >= tourN) { tourEnd(); return; }
+    tourAt += d;
+  }
+  /** [title, words, the framed part or null]. A row's step is there when the row is (build()), its frame once drawn. */
+  function tourSteps() {
+    var b = tourBox, rw = b.rows || {}, rom = info.rom || {}, list = [], has = {};
+    rows.forEach(function (r) { if (r.label) has[r.label] = true; });
+    list.push(['WELCOME', 'Shantae Dual runs the game alongside the Link screen, which shows your items, a map, your progress and more. This tour shows you around the main menu.', null]);
+    if (!rom.present) list.push(['NEEDS YOUR ROM', 'To play, the app needs your own copy of the Shantae (USA) ROM for the Game Boy Color. Nothing from the game comes with the app.', b.rom || null]);
+    else if (!rom.ok) list.push(['UNKNOWN ROM', 'The file you picked is not the Shantae (USA) ROM this app was made for, so the game or the Link screen may not work right. To pick another, use CHANGE ROM under SYSTEM in SETTINGS.', b.rom || null]);
+    else list.push(['YOUR ROM', 'Your Shantae (USA) ROM is ready. The menus and the Link screen use its font and pictures.', b.rom || null]);
+    if (has.CONTINUE) list.push(['CONTINUE', 'This takes you back to where you left off. The app saves your place whenever you leave the game.', rw.CONTINUE || null]);
+    if (has['NEW GAME']) list.push(['NEW GAME', 'This goes to the game\'s title screen, to load a saved game or begin a new one. Your saves are kept, but CONTINUE\'s old place is lost.', rw['NEW GAME'] || null]);
+    if (has.START) list.push(['START', 'This starts the game at its title screen, where you can load a saved game or begin a new one.', rw.START || null]);
+    if (has['LOAD STATE']) list.push(['LOAD STATE', 'This opens your four save state slots. LOAD on a slot starts the game from that state. To save a state during play, use SAVE STATES in the pause menu or the Link screen\'s OPTIONS.', rw['LOAD STATE'] || null]);
+    if (has['SELECT ROM']) list.push(['SELECT ROM', 'Pick your ROM file here. The app keeps a copy, so you only need to do this once. After that, START and LOAD STATE appear in this list.', rw['SELECT ROM'] || null]);
+    if (has.ACHIEVEMENTS) list.push(['ACHIEVEMENTS', 'This lists the game\'s RetroAchievements and shows which ones you have unlocked.', rw.ACHIEVEMENTS || null]);
+    list.push(['SETTINGS', 'This opens the options for the display, screens, controls, sound and gameplay' + (info.ra ? ', and for RetroAchievements' : '') + '. APP TOUR, under SYSTEM, shows this tour again.', rw.SETTINGS || null]);
+    if (b.how) list.push(['SCREENS', 'This corner shows how the app is using your screens. To change that, go to SCREENS in SETTINGS.', b.how]);
+    list.push(['IN PLAY', 'During play, press Back (or the button set as MENU in CONTROLS) to open the pause menu, with save states, settings and more. In menus, the d-pad moves the cursor, A selects and B goes back.', null]);
+    list.push(['THE LINK SCREEN', 'The Link screen has its own tour. It starts by itself the first time you play. To see it again, tap the gear on the Link screen, then APP TOUR.', null]);
+    return list;
+  }
+  /** The row the step is about gets the cursor (before the rows are drawn). */
+  function tourCursor() {
+    if (!tourOn()) return;
+    var list = tourSteps(), st = list[Math.min(tourAt, list.length - 1)];
+    for (var i = 0; i < rows.length; i++) if (rows[i].label === st[0]) { sel = i; return; }
+  }
+  function tourButton(label, x, y, w, h, main) {
+    ctx.fillStyle = main ? C.sel : C.dpurple; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = main ? C.gold : C.dred; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    G.textC(ctx, label, x + w / 2, y + Math.floor((h - 8) / 2), main ? C.white : C.ink);
+  }
+  /** The card over the launcher: everything dimmed but the framed part, which gets the gold frame. Its full-screen catch-all
+   *  goes in before its buttons (the porting log: added after, SKIP and NEXT never answered). In the game's frame, in
+   *  whole tiles: the title 8 down, lines every 10, the buttons 7 off the bottom (as the save cards' contents). */
+  function drawTour() {
+    var list = tourSteps(), i = Math.min(tourAt, list.length - 1), st = list[i], r = st[2], last = i === list.length - 1;
+    tourN = list.length; tourAt = i;
+    if (r) { var rx = Math.max(3, r[0]), ry = Math.max(3, r[1]); r = [rx, ry, Math.min(W - 3, r[0] + r[2]) - rx, Math.min(H - 3, r[1] + r[3]) - ry]; }   // the frame on the screen
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    if (r) {
+      ctx.fillRect(0, 0, W, r[1] - 3); ctx.fillRect(0, r[1] + r[3] + 3, W, H - r[1] - r[3] - 3);
+      ctx.fillRect(0, r[1] - 3, r[0] - 3, r[3] + 6); ctx.fillRect(r[0] + r[2] + 3, r[1] - 3, W - r[0] - r[2] - 3, r[3] + 6);
+      ctx.strokeStyle = '#ffd23c'; ctx.lineWidth = 2; ctx.strokeRect(r[0] - 2, r[1] - 2, r[2] + 4, r[3] + 4);
+    } else ctx.fillRect(0, 0, W, H);
+    hit.push({ x: 0, y: 0, w: W, h: H, fn: function () {} });
+    var wT = Math.floor(Math.min(W - 16, 320) / 8), w = wT * 8, x = Math.round((W - w) / 2);
+    var body = wrapWords(st[1], Math.floor((w - 20) / 8)), hT = Math.ceil((42 + 10 * body.length) / 8), h = hT * 8, y;
+    if (!r) y = Math.round((H - h) / 2);
+    else {                    // the bigger room, above the frame or below it (2 px from the screen's edge, 1 clear of the frame), the card in its middle
+      var a0 = 2, a1 = r[1] - 4, b0 = r[1] + r[3] + 4, b1 = H - 2;
+      y = a1 - a0 >= b1 - b0 ? a0 + Math.max(0, (a1 - a0 - h) >> 1) : b0 + Math.max(0, (b1 - b0 - h) >> 1);
+    }
+    G.frame(ctx, x, y, wT, hT, BOX);
+    var n = (i + 1) + '/' + list.length;
+    G.text(ctx, st[0], x + 10, y + 8, C.gold);
+    G.textR(ctx, n, x + w - 10, y + 8, C.lgrey);
+    body.forEach(function (l, k) { G.text(ctx, l, x + 10, y + 20 + 10 * k, C.white); });
+    var bh = 14, bw = (w - 18) >> 1, by = y + h - 7 - bh, left = i ? 'BACK' : 'SKIP', right = last ? 'DONE' : 'NEXT';
+    tourButton(left, x + 7, by, bw, bh, false);
+    tourButton(right, x + w - 7 - bw, by, bw, bh, true);
+    hit.push({ x: x + 7, y: by, w: bw, h: bh, id: 'tour' + left, fn: function () { tourStep(-1); } });
+    hit.push({ x: x + w - 7 - bw, y: by, w: bw, h: bh, id: 'tour' + right, fn: function () { tourStep(1); } });
+    tourCard = { step: i, of: list.length, title: st[0], text: st[1], lines: body, r: r, card: [x, y, w, h],
+      buttons: [[left, x + 7, by, bw, bh], [right, x + w - 7 - bw, by, bw, bh]] };
+  }
+  // tests: the launcher's tour. _menuTour() is the last draw's card (null when none showed) and its steps; _menuTourGo(n) shows
+  // step n (-1 none, without marking it seen); _menuTourReset() forgets it was seen, so it starts again by itself
+  window._menuTour = function () {
+    return { card: tourCard, at: tourAt, seen: tourSeen(), steps: tourSteps(), box: tourBox, sel: sel, W: W, H: H,
+             label: rows[sel] ? rows[sel].label : '' };
+  };
+  window._menuTourGo = function (n) { tourAt = n; tourAsked = true; draw(); };
+  window._menuTourReset = function () { try { localStorage.removeItem(TOUR_KEY); } catch (e) {} tourAt = -1; tourAsked = false; draw(); };
 
 
   // ------------------------------------------------------------------ first start: reading the ROM

@@ -5,6 +5,17 @@
 #include <string.h>
 #include <android/log.h>
 #include "gbcore.h"
+/* RetroAchievements (0.61, ra.c): the frame, the game's start and end, resets and progress beside the states. Only the
+ * gambatte build defines SD_RA (native/Makefile); the recomp alpha (native/recomp) builds this file without it. */
+#ifdef SD_RA
+#include "ra.h"
+#else
+#define sd_ra_live(on) ((void)0)
+#define sd_ra_frame() ((void)0)
+#define sd_ra_reset() ((void)0)
+#define sd_ra_state_saved(p) ((void)0)
+#define sd_ra_state_loaded(p) ((void)0)
+#endif
 
 #define J(name) Java_com_jack_shantaedual_Native_##name
 #define EXPORT __attribute__((visibility("default")))
@@ -21,10 +32,12 @@ EXPORT jint J(init)(JNIEnv *e, jclass c, jstring sys, jstring save) {
 }
 EXPORT jint J(load)(JNIEnv *e, jclass c, jstring path) {
   const char *p = (*e)->GetStringUTFChars(e, path, 0); int r = gb_load(p);
-  (*e)->ReleaseStringUTFChars(e, path, p); return r;
+  (*e)->ReleaseStringUTFChars(e, path, p);
+  if (r == 0) sd_ra_live(1);   /* RetroAchievements (0.61): only runFrame's frames are looked at */
+  return r;
 }
-EXPORT void J(unload)(JNIEnv *e, jclass c) { gb_unload(); }
-EXPORT void J(reset)(JNIEnv *e, jclass c) { gb_reset(); }
+EXPORT void J(unload)(JNIEnv *e, jclass c) { sd_ra_live(0); gb_unload(); }
+EXPORT void J(reset)(JNIEnv *e, jclass c) { gb_reset(); sd_ra_reset(); }
 EXPORT jdouble J(fps)(JNIEnv *e, jclass c) { return gb_fps(); }
 EXPORT jdouble J(rate)(JNIEnv *e, jclass c) { return gb_rate(); }
 EXPORT void J(setOverclock)(JNIEnv *e, jclass c, jboolean on) { gb_set_overclock(on); }
@@ -38,6 +51,7 @@ EXPORT void J(setOption)(JNIEnv *e, jclass c, jstring k, jstring v) {
 EXPORT jint J(runFrame)(JNIEnv *e, jclass c, jint pad, jobject dst) {
   gb_set_pad((unsigned)pad);
   gb_run();
+  sd_ra_frame();   /* RetroAchievements (0.61): the whole frame, on this (the emulation) thread */
   int w, h, fresh; const uint16_t *fb = gb_frame(&w, &h, &fresh);
   if (!fresh || !dst) return 0;
   void *d = (*e)->GetDirectBufferAddress(e, dst); jlong cap = (*e)->GetDirectBufferCapacity(e, dst);
@@ -91,16 +105,19 @@ EXPORT jint J(stateSave)(JNIEnv *e, jclass c, jstring path) {
   const char *p = (*e)->GetStringUTFChars(e, path, 0);
   FILE *f = ok ? fopen(p, "wb") : NULL; int r = -2;
   if (f) { r = fwrite(buf, 1, n, f) == n ? 0 : -3; fclose(f); }
+  if (r == 0) sd_ra_state_saved(p);   /* RetroAchievements' counts beside it, "<state>.ra" (0.61) */
   (*e)->ReleaseStringUTFChars(e, path, p); free(buf); return r;
 }
 EXPORT jint J(stateLoad)(JNIEnv *e, jclass c, jstring path) {
   const char *p = (*e)->GetStringUTFChars(e, path, 0);
-  FILE *f = fopen(p, "rb"); (*e)->ReleaseStringUTFChars(e, path, p);
-  if (!f) return -1;
+  FILE *f = fopen(p, "rb");
+  if (!f) { (*e)->ReleaseStringUTFChars(e, path, p); return -1; }
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   void *buf = malloc(n); int r = -2;
   if (fread(buf, 1, n, f) == (size_t)n) r = gb_state_load(buf, n) ? 0 : -3;
-  fclose(f); free(buf); return r;
+  fclose(f); free(buf);
+  if (r == 0) sd_ra_state_loaded(p);   /* its counts back, or every count starts again (0.61) */
+  (*e)->ReleaseStringUTFChars(e, path, p); return r;
 }
 
 /* ---- first-start asset extraction: files are written into dir as they arrive ---- */

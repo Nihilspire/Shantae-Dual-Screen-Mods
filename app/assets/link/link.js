@@ -191,7 +191,7 @@
     stage('read');
     var hex = N && N.running && N.running() ? N.mem(S.SPEC) : '';
     st = hex && hex.length >= 2 * S.SPEC_LEN ? S.parse(hex) : null;
-    trackStats(); readBoss(); readCredits();
+    trackStats(); readBoss(); readCredits(); tourTick();
     stage('monsters');
     if (st && window.ShantaeMonsters && N && N.rom) ShantaeMonsters.update(N, st);
     if (st && window.ShantaeMap && ShantaeMap.setNight) { ShantaeMap.setNight(st.night, ((st.night ? 0x10000 : 0x8000) - st.time) / 4); if (ShantaeMap.setCaravan) ShantaeMap.setCaravan(st.caravan); }   // Link 0.15: the caravan
@@ -220,7 +220,7 @@
     if (ex) {
       if (ic) ic(ctx, tx + 8, ty);
       G.text(ctx, ex, tx + gap, ty, extra[1]);
-      if (extra[3]) tap(tx + 4, ty - 4, gap - 4 + ex.length * 8 + 4, 16, extra[3]);
+      if (extra[3]) { tap(tx + 4, ty - 4, gap - 4 + ex.length * 8 + 4, 16, extra[3]); mark('timer', tx + 6, ty - 2, gap - 4 + ex.length * 8, 12); }
     }
     return { x: x + 10, y: y + 10, w: tw * 8 - 20, h: th * 8 - 20 };
   }
@@ -292,6 +292,7 @@
     NOTE.forEach(function (row, j) { for (var i = 0; i < 8; i++) if (row[i] === '#') ctx.fillRect(gx + i * s, gy + j * s, s, s); });
     var fn = function () { dancePop = dancePop ? null : { t: Date.now(), manual: true }; danceScroll = 0; };
     if (cell) tap(x, y, bw, bh, fn); else tap(x - 2, y - 2, bw + 4, bh + 6, fn);
+    mark('note', x, y, bw, bh);
   }
   /** OPTIONS as a gear at the panel's top right (0.14); tap again to go back to the tab you were on. */
   var GEAR = ['....##....', '.#.####.#.', '.########.', '..##..##..', '###....###', '###....###', '..##..##..', '.########.', '.#.####.#.', '....##....'];
@@ -312,6 +313,7 @@
       save('sd.tab', tab);
     };
     if (cell) tap(x, y, bw, bh, fn); else tap(x - 4, y - 2, bw + 8, bh + 6, fn);
+    mark('gear', x, y, bw, bh);
   }
   function heartsRow(x, y, cur, max, perRow) {
     var n = Math.ceil(max / 4);
@@ -360,6 +362,7 @@
     y += 22;
     // the 12 items: icon + count, tap to equip; the equipped one is lit and named below
     var cols = w >= 200 ? 6 : 4, cw = Math.floor(w / cols), side = cw >= 34, ch = side ? 20 : 28;
+    mark('items', x, y, cols * cw - 2, Math.ceil(12 / cols) * ch - 2);
     for (var i = 0; i < 12; i++) {
       var ix = x + (i % cols) * cw, iy = y + Math.floor(i / cols) * ch, n = st.items[i], on = i === st.equipped;
       if (on) { ctx.fillStyle = C.sel; ctx.fillRect(ix, iy, cw - 2, ch - 2); }
@@ -419,6 +422,7 @@
     var got = st.gear.filter(Boolean).length;
     // right of her: the 12 items (tap to equip), stones and talismans, squids, fireflies and gear, the equipped item
     var rx = x + 80, rw = w - 80, cols = rw >= 6 * 34 ? 6 : 4, cw = Math.floor(rw / cols), side = cw >= 34, ch = side ? 20 : 28, ry = fy;
+    mark('items', rx, ry, (cols - 1) * cw + Math.max(cw - 2, 18), Math.ceil(12 / cols) * ch - (side ? 2 : 0));   // the 18 px slots and narrow columns' counts
     for (i = 0; i < 12; i++) {
       var ix = rx + (i % cols) * cw, iy = ry + Math.floor(i / cols) * ch, n = st.items[i], on = i === st.equipped && n > 0;
       if (on) { ctx.fillStyle = C.sel; ctx.fillRect(ix, iy, cw - 2, ch - 2); ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, cw - 3, ch - 3); }
@@ -531,6 +535,10 @@
                                                     : function () { ShantaeMap.card(b.key); });
         });
         if (r.card) tap(r.card.x, r.card.y, r.card.w, r.card.h, function () { ShantaeMap.card(ShantaeMap.cardOpen()); });   // tap the card: close
+        if (TOUR_OK) {                                   // Dual 0.62, the tour: the zoom tag in the map's corner (map.js draws it so) and the side buttons
+          if (r.box && ShantaeMap.zoomLevel) { var zl = ShantaeMap.zoomLevel(), zt = zl ? 'x' + zl : 'ALL'; mark('zoom', r.box.x + r.box.w - zt.length * 8 - 4, r.box.y, zt.length * 8 + 4, 11); }
+          if (r.side.length) { var s0 = r.side[0], s1 = r.side[r.side.length - 1]; mark('side', s0.x, s0.y, s0.w, s1.y + s1.h - s0.y); }
+        }
         return;
       }
       var bw = Math.min(p.w, 96);
@@ -574,6 +582,7 @@
     if (!st) return;
     var views = [['items', 'ITEMS'], ['monsters', Math.floor(p.w / 4) >= 68 ? 'MONSTERS' : 'MOBS'], ['story', 'STORY'], ['stats', 'STATS']], bw = Math.floor(p.w / views.length);
     var vh = Math.round(12 * BIG);                       // LINK BUTTONS: the view buttons BIG times as tall
+    mark('views', p.x, p.y, views.length * bw - 2, vh);
     views.forEach(function (v, i) {
       var on = progView === v[0], x = p.x + i * bw;
       ctx.fillStyle = on ? C.sel : C.dpurple; ctx.fillRect(x, p.y, bw - 2, vh);
@@ -982,7 +991,12 @@
       });
       y += 2 * (th + 26) + 4;
     }
-    if (DUAL || RA) { button(RA ? 'RETROARCH MENU' : 'PAUSE GAME', x, y, p.w, function () { N.menu(); }); y += 16; }
+    if (DUAL || RA) {                                        // Dual 0.62: APP TOUR beside PAUSE GAME while a game is in play (the tour is about it)
+      var tourW = TOUR_OK && st && st.inGame ? Math.floor((p.w - 4) / 2) : 0;
+      button(RA ? 'RETROARCH MENU' : 'PAUSE GAME', x, y, tourW ? p.w - tourW - 4 : p.w, function () { N.menu(); });
+      if (tourW) button('APP TOUR', x + p.w - tourW, y, tourW, function () { tourStart(); });
+      y += 16;
+    }
     if (DUAL && N.overlay && N.overlay()) { button('BACK TO GAME', x, y, p.w, function () { N.close(); }); y += 16; }
     if (RA) {
       button('PICK ROM', x, y, p.w, function () { N.pickRom(); }); y += 16;
@@ -1098,6 +1112,169 @@
     tap(x, y, w, 12, fn);
   }
 
+  // ------------------------------------------------------------------ the Link screen's tour (Dual 0.62)
+  /* The user (Dec 4): "Let's add an app tour to both the in game link screen and the launcher. Make sure it shows where to
+   * tap, what a screen does etc." The Dual Playbook's tour (Xenogears, Secret of Mana Dual 0.30-0.31), as the launcher's
+   * (menu.js): a card with SKIP (BACK after the first) and NEXT (DONE on the last), and a gold frame (#ffd23c) round the part
+   * it talks about, the rest dimmed; the card in the bigger room above or below the frame, or beside a tall one. Shantae
+   * Dual only (DUAL && !RA): in Shantae Link nothing of it is drawn or recorded. It starts by itself once a game has been in
+   * play for 3 s with nothing else up (a boss, the dance list, the ending, the pause menu), until it has been seen to the end
+   * or skipped (localStorage sd.tour); APP TOUR in OPTIONS shows it again. Each step picks the tab it is about before the
+   * page draws, and the parts the page draws say where they are (mark()); the steps come from the layout, never from what
+   * was drawn, so a part that isn't there (a map still being read) leaves its card unframed in the middle. A boss fight,
+   * the dance list or the ending hides the tour until they're gone. The player's tab, map view and map card come back at
+   * the end. Touch only, as the rest of the page. Words: whole sentences in the game's letters (it has lower case), the
+   * page's buttons and labels in capitals as they read on the screen. */
+  var TOUR_OK = DUAL && !RA, tourAt = -1, tourBox = {}, tourCard = null, tourBack = null, tourCalmT = 0, tourFrames = -1;
+  var tourDone = TOUR_OK && !!load('sd.tour', 0);
+  function mark(k, x, y, w, h) { if (TOUR_OK) tourBox[k] = [x, y, w, h]; }
+  function tourLive() { return tourAt >= 0 && !!st && st.inGame && !credits && !boss.length && !dancePop; }
+  /** [id, title, words, tab, map view, the part it frames (mark()'s key)]. */
+  function tourSteps() {
+    var side = !!layout.side, list = [], pw = Math.floor(layout.pane.w / 8) * 8 - 20;
+    var mobs = Math.floor(pw / 4) >= 68 ? 'MONSTERS' : 'MOBS';            // as drawProgress names it
+    list.push(['tabs', 'THE LINK SCREEN', side
+      ? 'This screen follows your game as you play, with Shantae\'s status on the left. Tap these tabs to switch between the map and your progress. The game keeps running during this tour.'
+      : 'This screen follows your game as you play. Tap these tabs to switch between Shantae\'s status, the map and your progress. The game keeps running during this tour.',
+      'world', 'map', 'tabs']);
+    list.push(['shantae', 'SHANTAE', 'Tap one of Shantae\'s items to equip it, without opening the game\'s menu. Her hearts, gems, stones, gear and more are shown here too.',
+      side ? 'world' : 'status', 'map', 'items']);
+    if (window.ShantaeMap) {          // ALL is x1's scale left where you drag it (map.js viewport), so not called a zoom here
+      list.push(['map', 'THE MAP', 'This is a map of where you are. The white box shows where the game\'s camera is, and the blinking dot is Shantae. Tap the map to switch between x1, x2 and ALL (shown in its corner), and drag it to look around.',
+        'world', 'map', 'zoom']);
+      list.push(['buttons', 'MAP BUTTONS', 'These buttons open cards about this place: where its exits lead, a town\'s doors, what is left to find and more. Tap a card to close it. The bottom one lists Sequin Land\'s signposts instead.',
+        'world', 'map', 'side']);
+      list.push(['time', 'DUSK AND DAWN', 'The map\'s title shows where you are and how long until dusk or dawn. Tap the time to see what night brings: enemies with double health, fireflies and the Zombie Caravan.',
+        'world', 'map', 'timer']);
+    }
+    list.push(['progress', 'PROGRESS', 'ITEMS shows what is left to collect, with hints. ' + mobs + ' lists the game\'s enemies and lights up each one you meet. STORY gives a hint for what to do next. STATS shows your play time, gems and more.',
+      'list', null, 'views']);
+    list.push(['dances', 'DANCES', 'The music note opens your list of dances. Tap one you have learned and Shantae dances it for you. When you press Select to dance, the list opens by itself.',
+      'list', null, 'note']);
+    if (N.ff) list.push(['ff', 'FAST-FORWARD', 'Tap this to run the game three times as fast, with no sound. Tap it again to go back to normal speed.', 'list', null, 'ff']);
+    list.push(['options', 'OPTIONS', 'The gear opens OPTIONS: your four save state slots, PAUSE GAME for the pause menu, and APP TOUR to see this tour again. Tap the gear again to go back.',
+      'options', null, 'gear']);
+    return list;
+  }
+  function tourStart() {
+    if (!TOUR_OK || tourAt >= 0) return;
+    var open = window.ShantaeMap && ShantaeMap.cardOpen ? ShantaeMap.cardOpen() : '';
+    tourBack = { tab: tab, view: worldView, card: open };
+    if (open) ShantaeMap.card(open);                     // closed while the tour shows the map
+    tourAt = 0; tourCalmT = 0;
+  }
+  function tourEnd(seen) {
+    if (tourAt >= 0 && tourBack) {                       // the player's tab, map view and card as they were
+      tab = tabs.indexOf(tourBack.tab) >= 0 || tourBack.tab === 'options' ? tourBack.tab : tabs[0];
+      worldView = tourBack.view;
+      if (tourBack.card && window.ShantaeMap && !ShantaeMap.cardOpen()) ShantaeMap.card(tourBack.card);
+    }
+    tourAt = -1; tourBack = null; tourCard = null;
+    if (seen) { tourDone = true; save('sd.tour', 1); }
+  }
+  function tourStep(d) {
+    var n = tourSteps().length;
+    if (tourAt + d < 0 || tourAt + d >= n) { tourEnd(true); return; }
+    tourAt += d;
+  }
+  function tourApply() {                                 // the step's tab and map view (not saved: the player's come back at the end)
+    var list = tourSteps(), s = list[Math.min(tourAt, list.length - 1)];
+    tab = s[3]; if (s[4]) worldView = s[4];
+  }
+  /** Each tick: the first tour starts once a game has been running for 3 s with nothing else up (its frame counter moving:
+   *  not paused). In play or a town's street or a talk (states 2 and 5: towns are walked in 5, SHANTAE-RAM.md "Towns"). */
+  function tourTick() {
+    if (!TOUR_OK) return;
+    var f = st ? st.frames : -1, moved = f !== tourFrames;
+    tourFrames = f;
+    if (tourAt >= 0 || tourDone) { tourCalmT = 0; return; }
+    var calm = moved && !!st && st.inGame && !credits && !boss.length && !dancePop && !(autoDance && Date.now() < autoDance.until);
+    if (!calm) tourCalmT = 0;
+    else if (!tourCalmT) tourCalmT = Date.now();
+    else if (Date.now() - tourCalmT >= 3000) tourStart();
+  }
+  function tourWrap(s, n) {                              // lines of at most n letters (a longer word is cut), as menu.js
+    var out = [], line = '';
+    String(s || '').split(' ').forEach(function (w) {
+      if (!w) return;
+      while (w.length > n) { if (line) { out.push(line); line = ''; } out.push(w.substr(0, n)); w = w.substr(n); }
+      var t = line ? line + ' ' + w : w;
+      if (t.length <= n) line = t; else { out.push(line); line = w; }
+    });
+    if (line) out.push(line);
+    return out;
+  }
+  /** Where the card goes: the bigger room above or below the frame (at the screen's width, up to 320), then the other; then
+   *  beside it, the wider side first (a tall part: the map's side buttons); with no frame, the middle. In whole tiles (the
+   *  game's frame): the title 8 down, lines every 10, the buttons 7 off the bottom. 2 px from the screen's edges and 1 clear
+   *  of the frame's gold line. Nowhere clear: the middle, over the part (at: 'over'; tests/tourtest.py fails it). */
+  function tourPlace(r, text, bh) {
+    var full = Math.floor(Math.min(W - 16, 320) / 8) * 8;
+    function fit(w, x0, y0, x1, y1, cy) {                // w wide in [x0, x1) x [y0, y1): in its middle, or centred on cy (beside)
+      var lines = tourWrap(text, Math.floor((w - 20) / 8)), h = Math.ceil((28 + bh + 10 * lines.length) / 8) * 8;
+      if (w < 176 || w > x1 - x0 || h > y1 - y0) return null;     // 176: the longest title and n/N on one line
+      var y = cy == null ? y0 + ((y1 - y0 - h) >> 1) : Math.max(y0, Math.min(y1 - h, Math.round(cy - h / 2)));
+      return { x: x0 + ((x1 - x0 - w) >> 1), y: y, w: w, h: h, lines: lines };
+    }
+    var c, k;
+    if (!r) { c = fit(full, 0, 2, W, H - 2); if (c) { c.at = 'middle'; return c; } }
+    else {
+      var rooms = [['above', 2, r[1] - 4], ['below', r[1] + r[3] + 4, H - 2]];
+      if (rooms[1][2] - rooms[1][1] > rooms[0][2] - rooms[0][1]) rooms.reverse();
+      for (k = 0; k < 2; k++) { c = fit(full, 0, rooms[k][1], W, rooms[k][2]); if (c) { c.at = rooms[k][0]; return c; } }
+      var sides = [['left', 2, r[0] - 4], ['right', r[0] + r[2] + 4, W - 2]];
+      if (sides[1][2] - sides[1][1] > sides[0][2] - sides[0][1]) sides.reverse();
+      for (k = 0; k < 2; k++) {
+        c = fit(Math.floor(Math.min(sides[k][2] - sides[k][1], 320) / 8) * 8, sides[k][1], 2, sides[k][2], H - 2, r[1] + r[3] / 2);
+        if (c) { c.at = sides[k][0]; return c; }
+      }
+    }
+    var lines = tourWrap(text, Math.floor((full - 20) / 8)), h = Math.ceil((28 + bh + 10 * lines.length) / 8) * 8;
+    return { x: (W - full) >> 1, y: Math.max(0, (H - h) >> 1), w: full, h: h, lines: lines, at: 'over' };
+  }
+  function tourButton(label, x, y, w, h, main) {
+    ctx.fillStyle = main ? C.sel : C.dpurple; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = main ? C.gold : C.dred; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    G.textC(ctx, label, x + w / 2, y + Math.floor((h - 8) / 2), main ? C.white : C.ink);
+  }
+  /** The card over the page, everything dimmed but the framed part. Its whole-screen catch-all goes in before its buttons (a
+   *  tap acts on the last button hit): nothing under the card answers while it's up. The buttons grow with LINK BUTTONS. */
+  function drawTour() {
+    var list = tourSteps(), i = Math.min(tourAt, list.length - 1), s = list[i], last = i === list.length - 1, r = tourBox[s[5]] || null;
+    tourAt = i;
+    if (r) { var rx = Math.max(3, r[0]), ry = Math.max(3, r[1]); r = [rx, ry, Math.min(W - 3, r[0] + r[2]) - rx, Math.min(H - 3, r[1] + r[3]) - ry]; }   // the frame on the screen
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    if (r) {
+      ctx.fillRect(0, 0, W, r[1] - 3); ctx.fillRect(0, r[1] + r[3] + 3, W, H - r[1] - r[3] - 3);
+      ctx.fillRect(0, r[1] - 3, r[0] - 3, r[3] + 6); ctx.fillRect(r[0] + r[2] + 3, r[1] - 3, W - r[0] - r[2] - 3, r[3] + 6);
+      ctx.strokeStyle = '#ffd23c'; ctx.lineWidth = 2; ctx.strokeRect(r[0] - 2, r[1] - 2, r[2] + 4, r[3] + 4);
+    } else ctx.fillRect(0, 0, W, H);
+    tap(0, 0, W, H, function () {});
+    var bh = Math.round(14 * BIG), c = tourPlace(r, s[2], bh), x = c.x, y = c.y, w = c.w, h = c.h;
+    G.frame(ctx, x, y, w / 8, h / 8, BOX);
+    G.text(ctx, s[1], x + 10, y + 8, C.gold);
+    G.textR(ctx, (i + 1) + '/' + list.length, x + w - 10, y + 8, C.lgrey);
+    c.lines.forEach(function (l, k) { G.text(ctx, l, x + 10, y + 20 + 10 * k, C.white); });
+    var bw = (w - 18) >> 1, by = y + h - 7 - bh, left = i ? 'BACK' : 'SKIP', right = last ? 'DONE' : 'NEXT';
+    tourButton(left, x + 7, by, bw, bh, false);
+    tourButton(right, x + w - 7 - bw, by, bw, bh, true);
+    tap(x + 7, by, bw, bh, function () { tourStep(-1); });
+    tap(x + w - 7 - bw, by, bw, bh, function () { tourStep(1); });
+    tourCard = { step: i, of: list.length, id: s[0], title: s[1], text: s[2], lines: c.lines, r: r, card: [x, y, w, h], at: c.at,
+                 buttons: [[left, x + 7, by, bw, bh], [right, x + w - 7 - bw, by, bw, bh]] };
+  }
+  // tests (tests/tourtest.py): _linkTour() is the last draw's card (null when none showed), the step, the steps and where the
+  // parts were drawn; _linkTourGo(n) shows step n (starting the tour if it's off; -1 ends it without marking it seen);
+  // _linkTourReset() forgets it was seen, so it starts by itself again
+  if (TOUR_OK) {
+    window._linkTour = function () {
+      return { card: tourCard, at: tourAt, seen: tourDone, stored: load('sd.tour', 0), steps: tourSteps(), box: tourBox, tab: tab, view: worldView,
+               mapCard: window.ShantaeMap ? ShantaeMap.cardOpen() : '', calm: tourCalmT ? Date.now() - tourCalmT : 0, W: W, H: H, side: !!layout.side, big: BIG };
+    };
+    window._linkTourGo = function (n) { if (n < 0) tourEnd(false); else { tourStart(); tourAt = n; } draw(); };
+    window._linkTourReset = function () { try { store.removeItem('sd.tour'); } catch (e) {} tourEnd(false); tourDone = false; tourCalmT = 0; draw(); };
+  }
+
 
   // ------------------------------------------------------------------ ending card (credits)
   // While the credits roll (and on THE END after them) the game runs its credits code in bank $1C at $7040 and up:
@@ -1198,6 +1375,7 @@
     var s = BIG > 1 ? 2 : 1, gx = x + Math.floor((w - 8 * s) / 2), gy = y + Math.floor((h - 7 * s) / 2);   // LINK BUTTONS: at 2x
     FF.forEach(function (r, j) { for (var i = 0; i < 8; i++) if (r[i] === '#') ctx.fillRect(gx + i * s, gy + j * s, s, s); });
     tap(x, y, w, h, function () { N.ff(2); });
+    mark('ff', x, y, w, h);
   }
   function drawTabs() {
     var hasFF = (DUAL || RA) && N && N.ff, cell = Math.round(28 * BIG), ffW = hasFF ? cell : 0;
@@ -1205,6 +1383,7 @@
     var x0 = layout.tabX, y = layout.tabY, w = Math.floor((W - x0 - ffW - tools) / tabs.length);
     if (hasFF) ffButton(W - ffW, y, ffW, H - y);
     if (tools) { noteButton(W - ffW - tools, y, cell, H - y, true); gearButton(W - ffW - cell, y, cell, H - y, true); }
+    mark('tabs', x0, y, tabs.length * w, H - y);
     tabs.forEach(function (t, i) {
       var sel = t === tab, x = x0 + i * w, nm = TAB_NAMES[t][0].length * 8 <= w - 4 ? TAB_NAMES[t][0] : TAB_NAMES[t][1];
       ctx.fillStyle = sel ? C.sel : '#1a0c24'; ctx.fillRect(x + 1, y, w - 2, H - y);
@@ -1254,6 +1433,9 @@
   }
   function drawPage() {
     buttons = [];
+    tourBox = {}; tourCard = null;
+    var tour = tourLive();                               // Dual 0.62: the tour's step picks the tab before anything is drawn
+    if (tour) tourApply();
     // the title screen and file select (0.47 / Link 0.14): no game in memory yet (not in play and no hearts, as the 3DS
     // port), so the waiting screen instead of an empty status. The gear still opens OPTIONS (state slots).
     var waiting = !!st && !st.inGame && !st.maxHearts && !credits;
@@ -1299,6 +1481,7 @@
     drawTabs();
     danceTick();
     if (dancePop) drawDancePop();
+    if (tour) drawTour();                                // last: over everything, its catch-all and buttons on top
   }
 
   function logical(e) { var r = cv.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) * W / r.width), Math.floor((e.clientY - r.top) * H / r.height)]; }
