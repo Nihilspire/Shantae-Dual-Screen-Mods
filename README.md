@@ -4,9 +4,9 @@ Shantae (GBC) on two screens: the game on one, a **Shantae Link** companion scre
 of the room drawn from the game's own level data, Shantae's items (tap one to equip it), every dance with auto dance,
 a bestiary, progress with story hints, the day and night clock, and save state shortcuts. On a wide screen, **WIDE
 VIEW** shows the level beyond the Game Boy's edges. It runs as an Android app (dual-screen handhelds, Surface Duo, a
-second display, split screen, or one screen with a slide-in Link panel) and on the New 3DS and New 2DS. There's also
-**Shantae Link**, the companion screen on its own, for playing in RetroArch if you want to keep RetroAchievements
-support.
+second display, split screen, or one screen with a slide-in Link panel) and on the New 3DS and New 2DS. Shantae Dual on
+Android has RetroAchievements in softcore. There's also **Shantae Link**, the companion screen on its own, for playing
+in RetroArch if you want RetroAchievements' hardcore mode.
 
 **No game files are included.** You supply your own *Shantae (USA)* ROM (CRC32 `E994B59B`). The font, frames, item
 icons, Shantae's picture and the enemy pictures are read from it at runtime, the title theme is recorded from it on
@@ -80,6 +80,11 @@ See [Releases](../../releases). What changed in each version: [CHANGELOG.md](CHA
   - Boss bars for Risky Boots and the Tinker ship, and an ending card with your run's stats to sign with your finger.
 - **Save states:** 4 slots with screenshots (3 on the 3DS), plus quick save/load, an auto state on exit, and the
   game's own battery save.
+- **RetroAchievements** (Shantae Dual on Android, softcore only): off until you switch it on in SETTINGS >
+  RETROACHIEVEMENTS. LOG IN with your RetroAchievements.org account (the password is sent once and not kept; the app
+  keeps the login token), then unlocks show as cards over the game, and ACHIEVEMENTS lists the whole set with RA's
+  badges, your progress and what's left. Progress goes with each save state. Unlocks made offline are sent when the
+  connection is back.
 - **Screens:**
   - Surface Duo hinge, a second display, split screen (side by side / top and bottom with a hinge gap, swappable),
     or one screen with a side panel.
@@ -150,6 +155,10 @@ The release builds include:
   noncommercial. Its licence text ships in the Dual APK and beside the 3DS files.
 - **compiler-rt builtins** (Apache-2.0 with LLVM exception), github.com/llvm/llvm-project, unmodified (Dual APK), and
   **libc++** 18.1.8's headers (same licence), used headers-only.
+- **rcheevos** 12.3.0 (MIT), github.com/RetroAchievements/rcheevos, unmodified, in `native/rcheevos` (Dual APK, for
+  RetroAchievements). Its licence text ships in the Dual APK. The glue in `native/ra.c` follows Portrait of Ruin Dual's,
+  itself after upstream SeedlessDS's `ra_client.c` (GPL-3.0-or-later). This app isn't affiliated with
+  RetroAchievements.org.
 - **libctru** (zlib), github.com/devkitPro, unmodified, and **newlib** (BSD-style licences), the C library as built by
   devkitARM (3DS).
 

@@ -1,0 +1,27 @@
+{"Success":true,"GameId":728,"Title":"MOCK SET (not RA's)","ConsoleId":6,"ImageIconUrl":"http://mock.invalid/Images/90000.png",
+"RichPresenceGameId":728,"RichPresencePatch":"","Sets":[{"AchievementSetId":1,"GameId":728,"Title":null,"Type":"core",
+"ImageIconUrl":"http://mock.invalid/Images/90000.png","Achievements":[
+{"ID":900001,"Title":"TEST WALK","Description":"20 frames with Shantae's X changing (walking)","Flags":3,"Points":5,
+ "MemAddr":"0xHcb43!=d0xHcb43.20.","Author":"mock","BadgeName":"90001","Created":1,"Modified":1,"Rarity":3.25,
+ "BadgeURL":"http://elsewhere.invalid/Badge/90001.png"},
+{"ID":900002,"Title":"TEST SCUTTLE TOWN","Description":"In play in Scuttle Town (map $04 at $CBFD)","Flags":3,"Points":5,
+ "MemAddr":"0xHc39d=2_0xHcbfd=4","Author":"mock","BadgeName":"90002","Created":1,"Modified":1,
+ "Rarity":41.5,"Type":"missable"},
+{"ID":900003,"Title":"TEST GEMS","Description":"999 gems [16 bits at $CA7D] & a “quote”","Flags":3,"Points":5,
+ "MemAddr":"0x ca7d>=999","Author":"mock","BadgeName":"../x","Created":1,"Modified":1},
+{"ID":900004,"Title":"TEST 600 FRAMES","Description":"600 frames in play","Flags":3,"Points":5,
+ "MemAddr":"M:0xHc39d=2.600.","Author":"mock","BadgeName":"90004","Created":1,"Modified":1,"Type":"progression"},
+{"ID":900005,"Title":"TEST BATTERY RAM","Description":"the battery RAM's last byte (RA 0x00BFFF) is 0x5A","Flags":3,"Points":5,
+ "MemAddr":"0xHbfff=90","Author":"mock","BadgeName":"90005","Created":1,"Modified":1},
+{"ID":900006,"Title":"TEST PAST THE BATTERY RAM","Description":"reads RA 0x016000, where this game has nothing","Flags":3,"Points":5,
+ "MemAddr":"0xH016000=1","Author":"mock","BadgeName":"90006","Created":1,"Modified":1},
+{"ID":101000001,"Title":"Warning: Unknown Emulator","Description":"Hardcore unlocks cannot be earned using this emulator.",
+ "Flags":3,"Points":0,"MemAddr":"1=1.300.","Author":"","BadgeName":"00000","Created":1,"Modified":1,"Rarity":0},
+{"ID":101000002,"Title":"Warning: Outdated Emulator (please update)","Description":"made up: the title alone marks it",
+ "Flags":3,"Points":0,"MemAddr":"1=1.360.","Author":"","BadgeName":"00000","Created":1,"Modified":1,"Rarity":0}
+],"Leaderboards":[]},
+{"AchievementSetId":2,"GameId":99400,"Title":"MOCK BONUS SUBSET","Type":"bonus",
+"ImageIconUrl":"http://mock.invalid/Images/90100.png","Achievements":[
+{"ID":900101,"Title":"TEST BONUS","Description":"30 frames with RA 0x011000 (WRAM bank 3, where the objects are) not 0","Flags":3,"Points":1,
+ "MemAddr":"0xH011000!=0.30.","Author":"mock","BadgeName":"90101","Created":1,"Modified":1}
+],"Leaderboards":[]}]}

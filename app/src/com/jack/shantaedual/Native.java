@@ -46,4 +46,27 @@ public final class Native {
     public static native int sramSave(String path, boolean force);
     public static native int stateSave(String path);
     public static native int stateLoad(String path);
+
+    // RetroAchievements (0.61, softcore only; native/ra.c and rajni.c, driven by Ra.java). Not in the recomp alpha's
+    // library: MainActivity.raAvailable() checks before any is called.
+    public static native boolean raInit();
+    /** secret: the password (once) or the saved token; both arrays are the caller's to wipe. */
+    public static native void raLogin(byte[] user, byte[] secret, boolean isToken);
+    public static native void raLogout();
+    public static native void raLoad(String romPath);
+    public static native void raUnload();
+    public static native void raReset();
+    public static native void raIdle();
+    /** The next request rc_client wants sent, waiting up to waitMs: {id, url, post or null, content type or null}, or null. */
+    public static native String[] raNext(int waitMs);
+    /** Its answer: the HTTP status (-2 when nothing came back) and the body. */
+    public static native void raReply(int id, int status, byte[] body);
+    /** The next event (fields split by 0x1F), or null. */
+    public static native byte[] raPoll();
+    public static native byte[] raUser();
+    public static native byte[] raGame();
+    /** The set's achievements for the ACHIEVEMENTS page (records split by 0x1E, fields by 0x1F), empty if none. */
+    public static native byte[] raList();
+    /** rcheevos' own part of the User-Agent ("rcheevos/12.3"). */
+    public static native String raUserAgent();
 }

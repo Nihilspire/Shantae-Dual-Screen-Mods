@@ -14,6 +14,7 @@ fonttiles = lzss(rom, 0x3964A3, 0x1800)[0][0x1000:0x1800]
 T0 = datetime.datetime(2026, 11, 23, 20, 0, 0)
 
 MOCK = """
+try { localStorage.setItem('sd.tour', '1'); } catch (e) {}     // Dual 0.62: the Link screen's tour seen
 var ROMALL = '%s', romBin = atob(ROMALL), FONT = '%s', V = '', mem = new Uint8Array(0x18000), live = false;
 window.__cmds = [];
 window.__push = function (d, v) { var b = atob(d); for (var i = 0; i < b.length; i++) mem[i] = b.charCodeAt(i); if (v) V = v; live = true; };

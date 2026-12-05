@@ -42,6 +42,8 @@ app/
   AndroidManifest.xml   versionCode and versionName
 native/
   gbcore.c/.h           Frontend over gambatte: peek/poke, snapshots, states
+  ra.c/.h, rajni.c      RetroAchievements (0.61): rc_client glue (memory map, request queue, events, state files) and its JNI
+  rcheevos/             rcheevos 12.3.0, unmodified (MIT)
   gbjni.c               JNI
   extract.c             First-start extraction (the title music)
   wide.c                WIDE VIEW: the world around the real picture, ported from the recomp (license in app/assets/licenses), and the spawn window

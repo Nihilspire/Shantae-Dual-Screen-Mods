@@ -59,6 +59,7 @@ final class GameView extends View {
     }
     void clearFrame() {
         synchronized (lock) { frame = null; queue.clear(); }
+        dropCards();
     }
     /** Under lock, on the UI thread: the next picture into bitmaps the render thread isn't drawing from. */
     private void takePending() {
@@ -102,11 +103,108 @@ final class GameView extends View {
             src.set(0, 0, f.getWidth(), f.getHeight());
             layoutGame(f.getWidth(), f.getHeight());
             float px = dst.height() / f.getHeight();
+            gamePx = px;
             drawBezels(c, px);
             c.drawBitmap(f, src, dst, pix);
         }
         drawStats(c);
+        drawCard(c);
         drawOsd(c);
+    }
+
+    // RetroAchievements' cards (0.61; Dual Playbook 13, Wario Land 2 Dual 0.14's): an unlock, the set loaded, offline and
+    // back, one at a time for CARD_MS, at the top of the picture (Shantae's hearts and gems are at its foot): the launcher's
+    // night, see-through, with a thin gold edge, the heading in lilac capitals, the title in the menus' yellow (two lines at
+    // most), the description in white (three), in the game's own letters (Ra.plain: what the font has; it has lower case,
+    // so RA's words keep theirs). RA's badge, or the game's icon, at the card's left, 32 game pixels (RA's are 64), drawn
+    // smooth. Sizes in game pixels. As wide as 236 of them where the view has the room, so on a 160-wide picture (WIDE VIEW
+    // off) it reaches over the borders rather than cutting RA's words to 13 letters a line.
+    static final long CARD_MS = 4500;
+    private final java.util.ArrayDeque<String[]> cards = new java.util.ArrayDeque<String[]>();
+    private String[] card;
+    private long cardUntil;
+    private float gamePx = 1;
+    private final Paint cardEdge = new Paint();
+    { cardEdge.setStyle(Paint.Style.STROKE); }
+    private Bitmap cardImg;
+    private final RectF cardImgAt = new RectF();
+    private final Paint cardImgPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+
+    /** Any thread. At most 8 wait; more are dropped. image: a kept picture's path (Ra.imagePath), or null. */
+    void showCard(String head, String title, String desc, String image) {
+        synchronized (cards) {
+            if (cards.size() < 8) cards.add(new String[] { Ra.plain(head).toUpperCase(java.util.Locale.ROOT),
+                    Ra.plain(title), Ra.plain(desc), image });
+        }
+        postInvalidate();
+    }
+    /** The card showing now (tests), or null. */
+    String[] cardNow() { return card != null && android.os.SystemClock.uptimeMillis() < cardUntil ? card : null; }
+    /** Leaving the game: cards still waiting aren't shown at the next one. */
+    private void dropCards() {
+        synchronized (cards) { cards.clear(); }
+        card = null;
+        cardUntil = 0;
+    }
+
+    /** Words to lines of at most n letters (a longer word is cut), at most max lines, the last ending "..." if cut. */
+    static java.util.List<String> wrapCols(String s, int n, int max) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        String line = "";
+        for (String w : s.trim().split(" ")) {
+            if (w.isEmpty()) continue;
+            while (w.length() > n) { if (!line.isEmpty()) { out.add(line); line = ""; } out.add(w.substring(0, n)); w = w.substring(n); }
+            String t = line.isEmpty() ? w : line + " " + w;
+            if (t.length() <= n) { line = t; continue; }
+            out.add(line);
+            line = w;
+        }
+        if (!line.isEmpty()) out.add(line);
+        if (out.size() > max) {
+            java.util.List<String> cut = new java.util.ArrayList<String>(out.subList(0, max));
+            String last = cut.get(max - 1);
+            if (last.length() + 3 > n) last = last.substring(0, Math.max(0, n - 3)).trim();
+            cut.set(max - 1, last + "...");
+            return cut;
+        }
+        return out;
+    }
+
+    private void drawCard(Canvas c) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (card == null || now >= cardUntil) {
+            synchronized (cards) { card = cards.poll(); }
+            if (cardImg != null) { cardImg.recycle(); cardImg = null; }
+            if (card == null) return;
+            cardUntil = now + CARD_MS;
+            if (card[3] != null) {   // decoded once per card; a file that won't decode: no picture
+                try { cardImg = android.graphics.BitmapFactory.decodeFile(card[3]); } catch (Throwable e) { cardImg = null; }
+            }
+        }
+        postInvalidateDelayed(cardUntil - now + 20);   // gone (or the next one up) even while no frame comes
+        if (gfx == null || !gfx.ready() || dst.height() <= 0) return;
+        float px = gamePx;                               // one game pixel
+        float w = Math.min(getWidth() - 8 * px, 236 * px), pad = 5 * px, step = 9 * px;
+        float img = cardImg != null ? 32 * px : 0, gap = cardImg != null ? 5 * px : 0;
+        int cols = Math.max(8, (int) ((w - 2 * pad - img - gap) / (8 * px)));
+        java.util.List<String> head = wrapCols(card[0], cols, 1), title = wrapCols(card[1], cols, 2), desc = wrapCols(card[2], cols, 3);
+        float th = (head.size() + title.size() + desc.size()) * step - px;
+        float h = 2 * pad + Math.max(th, img);
+        float left = (dst.left + dst.right) / 2f - w / 2f, top = dst.top + 4 * px;
+        left = Math.max(4 * px, Math.min(left, getWidth() - 4 * px - w));
+        fill.setColor(0xE0180A28);
+        c.drawRect(left, top, left + w, top + h, fill);
+        cardEdge.setColor(0xFFF8C048);
+        cardEdge.setStrokeWidth(Math.max(1f, px));
+        c.drawRect(left + px / 2, top + px / 2, left + w - px / 2, top + h - px / 2, cardEdge);
+        if (cardImg != null) {
+            cardImgAt.set(left + pad, top + pad, left + pad + img, top + pad + img);
+            c.drawBitmap(cardImg, null, cardImgAt, cardImgPaint);
+        }
+        float x = left + pad + img + gap, y = top + pad;
+        for (String s : head) { gfx.text(c, s, x, y, px, 0xFFB070E8); y += step; }
+        for (String s : title) { gfx.text(c, s, x, y, px, 0xFFF8E070); y += step; }
+        for (String s : desc) { gfx.text(c, s, x, y, px, 0xFFF8F0E0); y += step; }
     }
 
     private void drawStats(Canvas c) {

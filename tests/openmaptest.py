@@ -64,6 +64,7 @@ def video(d):
     return base64.b64encode(v).decode()
 def mock(d):
     return """
+try { localStorage.setItem('sd.tour', '1'); } catch (e) {}     // Dual 0.62: the Link screen's tour seen
 var romBin = atob('%s'), D = '%s', V = %s, FONT = '%s';
 var bin = atob(D), mem = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) mem[i] = bin.charCodeAt(i);
 window.Native = { dual: function () { return true; }, running: function () { return true; }, version: function () { return '0.1'; },

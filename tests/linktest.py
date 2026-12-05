@@ -27,6 +27,7 @@ dump = open(a.dump, 'rb').read()
 inv = open(a.icons, 'rb').read() if a.icons else None
 W, H = map(int, a.size.split('x'))
 mock = """
+try { localStorage.setItem('sd.tour', '1'); } catch (e) {}     // Dual 0.62: the Link screen's tour seen
 var ROMALL = '%s';
 var romBin = atob(ROMALL);
 var D = '%s', V = %s, INV = %s, FONT = '%s', ROMSIGN = '%s', THUMB = '%s';

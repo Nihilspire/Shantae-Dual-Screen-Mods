@@ -1,4 +1,4 @@
-# Shantae Dual 0.60
+# Shantae Dual 0.62
 
 One APK: Shantae (USA) for Game Boy Color on one screen, a Shantae-styled Link screen on the other.
 Built from Metroid Dual 0.45; the NES core is swapped for Game Boy Color and the rest keeps the same structure.
@@ -73,6 +73,58 @@ room (menus, maps, the title, fades) shows the normal 2D picture).
   the driver: same frames, only the extra sprite pixels differ). `drive`: `opt dual_sprite_limit off|on`.
 - **GBA MODE** (on by default, applies after RESET or a new start): Gambatte's GBA hardware mode, the game's own
   "GBA ENHANCED" mode: brighter colours and the Tinkerbat transformation.
+
+## App tours (0.62)
+Two tours, after the Dual Playbook's (Xenogears, Secret of Mana Dual): a card with a title, a few sentences, SKIP (BACK
+after the first step) and NEXT (DONE on the last), and a gold frame round the part of the screen it talks about, with the
+rest dimmed. The card sits in the bigger space above or below that part, or beside a tall one.
+- **The launcher's** shows once, the first time the launcher does, and again from SETTINGS > SYSTEM > APP TOUR (on the
+  launcher only). Its steps follow what the launcher shows: your ROM (or that it needs one, or that the file isn't the
+  USA ROM), CONTINUE, NEW GAME or START, LOAD STATE, SELECT ROM, ACHIEVEMENTS, SETTINGS and the screens line, then the
+  pause menu's keys and the Link screen's own tour. The cursor moves to the row a step is about. The d-pad works it
+  too: A or right for NEXT, B or left for BACK (B on the first step skips).
+- **The Link screen's** starts by itself once a game has been running for 3 seconds with nothing else up (not paused, no
+  boss fight, dance list or ending), and again from APP TOUR in OPTIONS, beside PAUSE GAME. It shows each part on the tab
+  it lives on: the tabs, Shantae's items (tap to equip), the map (x1, x2, ALL, drag), the map's buttons, the time to
+  dusk or dawn and its night card, PROGRESS's views, the dance list, FF and the gear. The game keeps running. A boss
+  fight, the dance list or the ending hides it until they're over, and your tab, map view and map card come back at the
+  end. Touch only, like the rest of the Link screen; LINK BUTTONS makes its buttons bigger.
+- Each tour is marked seen once you finish or skip it (`sd.menuTour`, `sd.tour` in the pages' storage).
+- **The words** had a second pass, each sentence read against the code: besides awkward phrasing it fixed five that were
+  wrong (the signposts button opens a list, not a card; ALL isn't a zoom; NEW GAME loses CONTINUE's place; an empty slot
+  has no picture; MONSTERS lists every enemy, lit once met).
+- **Shantae Link:** no build. Dual 0.62's page: no Link build, the tour is `DUAL && !RA` (its recorder stores nothing in
+  RetroArch mode, and APP TOUR only takes room in Dual's OPTIONS), rapagetest 230 checks. map.js is 0.61's.
+
+## RetroAchievements (0.61, softcore only)
+Shantae (USA) has a RetroAchievements set, and Shantae Dual now earns it in softcore, as the Dual Playbook's
+`13-retroachievements.md` lays out. Hardcore is never switched on (the app has save states, fast forward and warps).
+- **Off until you switch it on.** SETTINGS > RETROACHIEVEMENTS (above SYSTEM) opens its page: RETROACHIEVEMENTS
+  ON / OFF, LOG IN (the app's box asks for your RetroAchievements.org name and password; the password goes to RA once and
+  isn't kept, the app keeps the login token), LOG OUT, and ACHIEVEMENTS while a set is loaded. Its lines say who is
+  logged in, the set and how many are unlocked, or what went wrong. While it's off nothing is sent.
+- **In play:** starting a game asks RA for the set that matches the ROM. Cards over the game say the set has loaded
+  (RETROACHIEVEMENTS: SOFTCORE, n of m unlocked), each unlock (badge, title, description, points), a finished set,
+  offline and back online, and a ROM with no set. Unlocks made offline are kept and sent when the connection is back.
+- **ACHIEVEMENTS** (in the pause menu under SAVE STATES, on the launcher, and on the RETROACHIEVEMENTS page, while a set
+  is loaded): the whole set in rc_client's groups (recently unlocked, almost there, locked, not checked by this app,
+  unlocked and so on). Each has RA's badge (grey while locked, a gold edge once won), its title and points, its
+  description, when it was unlocked or how far along it is (with a bar), MISSABLE / PROGRESSION / WIN CONDITION, and how
+  many players have it. The summary under the heading says SOFTCORE. The d-pad moves a row (left and right a group), or
+  drag the list with a finger. RA's own warning entry ("Warning: ...", 0 points) is left out of the list and the counts.
+- **Save states keep their progress:** each state gets the achievements' counters beside it (`slot1.st.ra` and so on,
+  `auto.st.ra` for CONTINUE), and loading the state brings them back, as RetroArch does.
+- **Memory as RetroArch's gambatte maps it:** RA's sets are made on RetroArch, so the achievements read the Game Boy's
+  memory as its gambatte core lays it out, not through the CPU's banks of the moment: $0000-$7FFF the ROM's banks 0 and
+  1, $A000 the battery RAM, $D000 always WRAM bank 1, WRAM banks 2-7 from $10000 (Shantae's objects, bank 3, at
+  $11000). Checked against the real core over 19 driver states (`tests/cheevos/ramap.sh`): at the end of 18 of them the
+  CPU had bank 3 at $D000, and every one had another ROM bank than 1 at $4000.
+- **Pictures:** RA's badges and the game's icon are downloaded on the device the first time a set loads and kept in the
+  app's files (`ra-badges`); none ship in the APK.
+- **Code:** rcheevos 12.3.0 (MIT, unmodified, `native/rcheevos`; its licence in `assets/licenses`), the glue in
+  `native/ra.c` and `native/rajni.c` (after Portrait of Ruin Dual's and Wario Land 2 Dual 0.14's), `Ra.java` for
+  requests, pictures, cards and the menu's view. Requests say `ShantaeDual/0.61 (Android n) rcheevos/12.3`. The recomp
+  alpha has none of it (its library has no RA calls, so the rows don't show).
 
 ## Link screen (from RAM, see SHANTAE-RAM.md)
 - 0.60: save states follow the standard every Dual now shares (Dual Playbook `12-save-states.md`, Nov 30). The pause menu's SAVE STATE and LOAD STATE are one SAVE STATES page: four cards, each with the slot's picture (now the whole frame, 16:9 with WIDE VIEW on, no longer cropped to the middle), SLOT n, the date ("TODAY 14:05", "YESTERDAY 9:12", "NOV 3 14:05") or EMPTY, and its own SAVE and LOAD. SAVE on an empty slot saves at once. Saving over a slot and loading ask first: the button turns red and says SURE?, and a line under the cards says what a second tap will do; tapping another button or waiting 3 seconds clears it, and so does BACK (the next BACK leaves the page). The Yes/No box is gone, and the d-pad moves between the buttons. The launcher's LOAD STATE opens the same page (SAVE dimmed) and starts the game from that slot. A load closes the menu, and the game says LOADED SLOT n. The Link screen's OPTIONS has the same cards and rules, and a load there closes SINGLE SCREEN's panel (Shantae Link's RetroArch rows are unchanged). The same four files as before (`slot1.st` to `slot4.st` and their pictures), so your saves stay; a save whose picture can't be made shows the logo, dimmed, instead of an older picture.
@@ -246,3 +298,18 @@ apt: clang lld llvm aapt zipalign apksigner dalvik-exchange openjdk-17-jdk-headl
 - `tests/view3dtest.py out dump...`: the 3D view in headless Chromium (SwiftShader WebGL) fed from driver dumps, one
   screenshot per dump (`--cam NAME|CYCLE`, `--rep N` feeds each dump N times, `--stats` prints on/off, the slice and
   per-frame times). Renders contain game art: for checking only.
+- RetroAchievements (0.61), never against RA's real server: `tests/cheevos/jvm/jvm.sh` runs `Ra.java` and the native
+  client on a desktop JVM (`-Xcheck:jni`) against `mockserver.py` serving a made-up set (`tests/cheevos/mock`, "MOCK SET
+  (not RA's)", with a made-up bonus set): login by password and by token, an expired token, the set's load, unlocks
+  from poked memory (WRAM bank 3 at $11000 too), progress, offline and back, the warning entries hidden, state files,
+  another ROM, failed fetches and pictures, logout, every request it sends (108 checks). It saves the menu's lists for
+  `tests/cheevos/menutest.py [OUT] [--standin]`: the RETROACHIEVEMENTS page in every login state, the pause menu's and
+  launcher's rows and the ACHIEVEMENTS page at six screen shapes (fit, the game's letters, groups, statuses, cuts at a
+  word, badges grey while locked, d-pad and touch; 840 checks; `--standin` draws no ROM font, for sharing).
+  `tests/cheevos/ramap.sh` checks `ra.c`'s memory map against the real core over 19 driver states (209 checks).
+- App tours (0.62): `tests/tourtest.py [OUT]` (`TOURPART=launcher|link`, `TOURLINK=fit|flow|previews`). The launcher's in
+  eight launcher cases at five screen shapes; the Link screen's over driver dumps (a town street, a labyrinth, a field,
+  the Tinkertank's fight) at six shapes, three LINK BUTTONS sizes and SINGLE SCREEN's panel. Every step: its tab, the card
+  on the screen and clear of the gold frame, the frame round the right part, every line inside the card and drawn. Then
+  taps, the d-pad, when the Link tour starts and hides, the player's tab and map card back, the seen mark, APP TOUR.
+  `OUT/previews`: the Link tour with nothing from the ROM, safe to share; the other shots have the ROM's font and maps.
