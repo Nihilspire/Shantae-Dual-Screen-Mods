@@ -164,6 +164,7 @@ STATUS = dict(linked=True, state='PLAYING', system='game_boy', game='Shantae (US
 ROMINFO = dict(name='Shantae (USA).gbc', crc='e994b59b', ok=True)
 def ra_mock(d):   # playthrough.py's fake RetroArch, then Shantae Link's ra.js
     return """
+try { localStorage.setItem('sd.tour', '1'); localStorage.setItem('sd.setupTour', '1'); } catch (e) {}   // Link 0.21: both tours seen
 var romBin = atob('%s'), BLK = %s;
 window.__setRA = function (b) { BLK = b; };
 window.RA = { version: function () { return '0.15'; },

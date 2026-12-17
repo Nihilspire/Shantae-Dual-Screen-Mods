@@ -9,7 +9,12 @@
  * The menu (0.26, as main.c, over slots.c's files at SLOTS=base, default /tmp/linkhost/shantae): "g:1" taps the gear,
  * "m:X,Y" taps the menu, "K:N" a menu button (MKEY_*: 0 up 1 down 2 left 3 right 4 A), "b:1" is B, "C:MS" moves the menu's
  * clock on, "q:s" / "q:l" are L+X / L+Y. While it's open, each step draws it ("DRAW MENU" with TEXT=1). NOW=seconds sets
- * the clock TODAY counts from, VIEW=268 WIDE VIEW's width. */
+ * the clock TODAY counts from, VIEW=268 WIDE VIEW's width.
+ * 0.28: each tap prints "tap X,Y -> result" and one that asks for the menu opens it (the quiet screen and the shop card
+ * have no gear); TEXT=1 prints an "INFO ..." line after each drawing (link_info: the view, FF, the tour's card, the
+ * shop's entry, the logo's box). "f:N" is link_ff(N) (2 toggles), "F:N" FF's button held (1) or not, "o:N" link_tour(N)
+ * (1 starts it as APP TOUR, 0 ends it as SKIP). The tour never starts by itself unless TOUR=1 (the older tests run long
+ * enough for it). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,9 +76,14 @@ static void draw(uint16_t *fb, LinkIn *in) {
         nbar = 0;
         link_menu_draw(fb, &menu);
         if (standin) standinBars(fb);
-    } else {
-        if (textOn) { printf("DRAW\n"); link_text_hook = textOut; }
-        link_draw(fb, in);
+    } else {                                                   /* 0.28: STANDIN=1 here too (crop to the app's own parts: the page
+                                                                  keeps the ROM's icons, logo and map) */
+        if (textOn) printf("DRAW\n");
+        if (textOn || standin) link_text_hook = standin ? barHook : textOut;
+        nbar = 0;
+        const int drew = link_draw(fb, in);
+        if (standin && drew) standinBars(fb);
+        if (textOn) { static char ib[1024]; link_info(ib, sizeof ib); printf("INFO drew=%d %s\n", drew, ib); }
     }
     link_text_hook = NULL;
 }
@@ -139,8 +149,9 @@ int main(int argc, char **argv) {
         static uint8_t mb[LINK_MONSTERS_MAX]; FILE *mf = fopen(getenv("MONS"), "rb");
         if (mf) { size_t mn = fread(mb, 1, sizeof mb, mf); fclose(mf); link_monsters_load(mb, mn); }
     }
-    LinkIn i0 = { peek, wram, vram, gb_cgbpal, rom, romLen, 0, 60 };
+    LinkIn i0 = { peek, wram, vram, gb_cgbpal, rom, romLen, 0, 60, 0 };
     in = i0;
+    if (!getenv("TOUR")) link_tour(2);                         /* 0.28: TOUR=1, the first tour as on a new install */
     slots_init(getenv("SLOTS") ? getenv("SLOTS") : "/tmp/linkhost/shantae");
     slots_mtime = mtimeOf;
     menu.now = getenv("NOW") ? strtoll(getenv("NOW"), NULL, 10) : (int64_t)time(NULL);
@@ -156,7 +167,12 @@ int main(int argc, char **argv) {
         for (char *p = argv[5]; *p; ) {
             if (p[0] == 't' && p[1] == ':') {
                 int x = atoi(p + 2), y = atoi(strchr(p, ',') + 1), r = link_tap(x, y, &in);
+                printf("tap %d,%d -> %d\n", x, y, r);
                 if (r >= 0) { gb_poke(0xCA84, r); printf("equip %d\n", r); }
+                if (r == LINK_TAP_MENU) menuOpen();                  /* 0.28: as main.c (the quiet screen's and shop's taps) */
+            } else if (p[0] == 'f' && p[1] == ':') { printf("ff %d\n", link_ff(atoi(p + 2)));
+            } else if (p[0] == 'F' && p[1] == ':') { in.ff = (unsigned)atoi(p + 2);
+            } else if (p[0] == 'o' && p[1] == ':') { printf("tour %d\n", link_tour(atoi(p + 2)));
             } else if (p[0] == 'p' && p[1] == ':') {
                 unsigned bits = strtoul(p + 2, NULL, 10); int k = atoi(strchr(p + 2, ':') + 1); frames(k, bits);
             } else if (p[0] == 'r' && p[1] == ':') frames(atoi(p + 2), 0);

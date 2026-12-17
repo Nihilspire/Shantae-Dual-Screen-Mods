@@ -14,7 +14,7 @@ endif
 OUT		?= $(ROOT)/out/ctr
 OBJDIR		?= $(OUT)/obj
 # test builds (test/build_test.sh): EXTRA="-DCTR_TEST -I<dir with test_script.h>", OUT elsewhere
-VERSION		:= 0.27-alpha
+VERSION		:= 0.28-alpha
 
 PREFIX		:= $(DEVKITARM)/bin/arm-none-eabi-
 CC		:= $(PREFIX)gcc

@@ -28,7 +28,11 @@ if [ -n "$WIN" ]; then
   eval $(xdotool getwindowgeometry --shell "$WIN" 2>/dev/null); OX=${X:-0}; OY=${Y:-0}
 fi
 echo "window $WIN: $(xdotool getwindowgeometry "$WIN" 2>/dev/null | tr '\n' ' ')" >> "$OUT/azahar.log"
-# STEPS also takes "c:X:Y" (click at window coordinates; the bottom screen's 320x240 starts near (266,259))
+# STEPS also takes "c:X:Y" (click at window coordinates; the bottom screen's 320x240 starts at (265,239) in the shots,
+# 1:1, measured in 0.28; older notes said near (266,259))
+# 0.28: Azahar's "Update Available" box (Dec 2026) opens over the bottom screen's lower right (shot x 464-794, y 358-508):
+# move it off the shot before each one, unanswered (answering would change Azahar's settings)
+offBox() { for d in $(xdotool search --onlyvisible --name 'Update Available' 2>/dev/null); do xdotool windowmove "$d" 880 600 2>/dev/null || true; done; }
 for s in $STEPS; do
   IFS=: read -r op a b <<< "$s"
   case $op in
@@ -36,7 +40,7 @@ for s in $STEPS; do
     k) xdotool keydown "$a"; sleep 0.2; xdotool keyup "$a"; sleep 0.2 ;;
     h) xdotool keydown "$a"; sleep "$b"; xdotool keyup "$a" ;;
     c) xdotool mousemove $((a + ${OX:-0})) $((b + ${OY:-0})) mousedown 1; sleep 0.2; xdotool mouseup 1; sleep 0.2 ;;
-    s) import -window root -crop 853x526+${OX:-0}+${OY:-0} +repage "$OUT/$a.png" ;;
+    s) offBox; sleep 0.3; import -window root -crop 853x526+${OX:-0}+${OY:-0} +repage "$OUT/$a.png" ;;
   esac
 done
 kill $AP 2>/dev/null || true; sleep 1; kill -9 $AP 2>/dev/null || true; kill ${WM:-} 2>/dev/null || true; kill $XV 2>/dev/null || true

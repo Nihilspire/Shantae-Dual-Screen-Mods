@@ -1,38 +1,16 @@
-"""Clip 14, auto dance (Dual 0.56), made on its own outside the reel: her own Select pops the dance list up on the Link, a tap there
+"""Auto dance (Dual 0.56; clip 16 of the Dec 2026 reel, 14 of the Nov one): her own Select pops the dance list up on the Link, a tap there
 dances it on the game's beat, as the app does it (DanceBeat.java; here duo_beat.py, checked against the Java class at the end).
-Monkey, then the Elephant, then Warp 1, on Mount Pointy (no one comes by there: in Scarecrow Field a scarecrow broke the warp dance). WSL python3:
-  python3 duo_auto.py                      films /home/claude/work/duo/film/14 (duo_rig.py)
-  python3 duo_make.py make OUTDIR 14       then the still, MP4 and GIF"""
+Monkey, then the Elephant, then Warp 1, on Mount Pointy (no one comes by there: in Scarecrow Field a scarecrow broke the warp dance).
+duo_film.py films it with the others (its start state keeps the name 14): the Monkey only, about 7 s. On its own, WSL python3:
+  python3 duo_auto.py [16] [full]          films /home/claude/work/duo/film/16 (duo_rig.py; the rig finds the list's rows by their words);
+                                           full: all three dances, 31 s"""
 import os, sys, json, subprocess, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import duo_rig as rig
-rig.VERSION = '0.56'                                       # what the page's OPTIONS would show
 from duo_rig import Core, Rig, plan, with_browser, ROOT
 from duo_core import BITS
 from duo_beat import Beat, where
 from duo_film import start, arrive, progress
-
-# what the page writes on its canvas, with where (playthrough.py's hook): finds the dance list's rows
-HOOK = r"""(function () {
-  window.__frame = [];
-  var fr = CanvasRenderingContext2D.prototype.fillRect;
-  CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
-    var c = this.canvas;
-    if (c && c.id === 'c' && x === 0 && y === 0 && w === c.width && h === c.height) window.__frame = [];
-    return fr.apply(this, arguments);
-  };
-  function hook(G) {
-    if (!G || G.__hooked) return G;
-    var t = G.text;
-    G.text = function (ctx, s, x, y, color, scale) {
-      if (ctx && ctx.canvas && ctx.canvas.id === 'c') window.__frame.push([String(s), x, y, scale || 1]);
-      return t.apply(this, arguments);
-    };
-    G.__hooked = true; return G;
-  }
-  var g;
-  Object.defineProperty(window, 'GbGfx', { configurable: true, get: function () { return g; }, set: function (v) { g = hook(v); } });
-})();"""
 
 
 class BeatRig(Rig):
@@ -79,10 +57,11 @@ def java_check(joins):
     return [dict(j, java=o, same=o == j['played']) for o, j in zip(out, joins)]
 
 
-def c14(b):
+def clip_auto(b, k='16', full=False):
+    """the reel's clip: the Monkey (about 7 s); full: then the Elephant and Warp 1 too (31 s, the Nov 2026 clip 14)"""
     def build(c): arrive(c, 0x0E); progress(c); c.run(60)
     f, _ = start('14', build); c = Core(f)
-    r = BeatRig(b, c, '14', init=HOOK)
+    r = BeatRig(b, c, k)
     here = c.mark(); c.run(6, 'E'); c.run(18)                # Warp 1 once beforehand, so the map has read the town on an earlier visit
     for k in 'DULR': c.run(3, k); c.run(61)
     c.run(400); r.warm(3); c.back(here); r.warm(3)
@@ -115,6 +94,9 @@ def c14(b):
     r.film((14, ''))
     dance('MONKEY', lambda: r.cel() == 0x60); r.film((16, ''))
     moves([(8, 'R'), (6, ''), (5, 'A'), (20, ''), (8, 'L'), (8, '')])     # film frames; tried on the core: she stays in the room
+    if not full:
+        r.film((12, '')); checked = java_check(r.joins); print(json.dumps(log)); print(json.dumps(checked, indent=1), flush=True)
+        r.done(still=r.marks['MONKEY'] + 4, log=log, joins=checked); return
     r.film((8, '')); back()
     dance('ELEPHANT', lambda: r.cel() == 0x6F); r.film((16, ''))
     moves([(6, 'R'), (10, ''), (6, 'L'), (6, '')])         # further right is the next room
@@ -127,5 +109,5 @@ def c14(b):
     r.done(still=r.marks['MONKEY'] + 4, log=log, joins=checked)
 
 
-if __name__ == '__main__':
-    with_browser(c14)
+if __name__ == '__main__':                                 # python3 duo_auto.py [CLIP] [full]
+    with_browser(lambda b: clip_auto(b, *[a for a in sys.argv[1:2] if a != 'full'], full='full' in sys.argv))

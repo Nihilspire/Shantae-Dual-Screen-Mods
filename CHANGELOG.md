@@ -1,4 +1,4 @@
-# Shantae Dual 0.62
+# Shantae Dual 0.66
 
 One APK: Shantae (USA) for Game Boy Color on one screen, a Shantae-styled Link screen on the other.
 Built from Metroid Dual 0.45; the NES core is swapped for Game Boy Color and the rest keeps the same structure.
@@ -44,12 +44,15 @@ Built from Metroid Dual 0.45; the NES core is swapped for Game Boy Color and the
 | Anything else | Settings > SCREENS > SPLIT: SIDE BY SIDE / TOP + BOTTOM (+ HINGE GAP), SWAP SCREENS. |
 
 ## Controls
-Touch pad (AUTO/ON/OFF, opacity), controllers with rebinding (Settings > CONTROLS > CONTROLLER BUTTONS).
-**SELECT+START** or Back opens the pause menu. MENU, FAST, SAVE, LOAD, TURBO A/B can be bound.
+Touch pad (AUTO: shown while no controller is connected, ON, OFF; opacity), controllers with rebinding (Settings >
+CONTROLS > CONTROLLER BUTTONS: every function, and since 0.65 the L3 combos). **SELECT+START** or Back opens the pause
+menu. Default keys: R1 fast forward (a toggle), L1 Link panel, L2 / R2 quick save / load, Y / X (the left and top face
+buttons) turbo B / A; with L3 held, L1 / L2 save / load slot 1, R1 fast forward, X (held) rewind.
 
 ## Settings
 DISPLAY (shape, integer scale, colours GBC LCD / VIVID, frame blend, borders, FPS), SCREENS, CONTROLS, SOUND,
-GAMEPLAY (NO SLOWDOWN, GBA MODE), SYSTEM (change ROM, skip launcher, menu style, rebuild menu art, version). The Konami code on the launcher shows
+GAMEPLAY (NO SLOWDOWN, GBA MODE, REWIND), SYSTEM (change ROM, skip launcher, record the title music, IMPORT SAVE,
+EXPORT SAVE, app tour, version and licences). The Konami code on the launcher shows
 or hides PLAYTEST CODES (infinite hearts/gems, all items, all dances, +heart, squids, lives, and 0.10's ROOM WARP: pick
 any of the 68 places the game itself can start at, grouped as towns, overworld, labyrinths, caves and story scenes;
 the game loads it like resuming a save there, your save and items untouched; and 0.11's 3D VIEW: level rooms drawn in
@@ -73,6 +76,164 @@ room (menus, maps, the title, fades) shows the normal 2D picture).
   the driver: same frames, only the extra sprite pixels differ). `drive`: `opt dual_sprite_limit off|on`.
 - **GBA MODE** (on by default, applies after RESET or a new start): Gambatte's GBA hardware mode, the game's own
   "GBA ENHANCED" mode: brighter colours and the Tinkerbat transformation.
+
+## Shop helper (0.66)
+The user, Dec 17: "We need a shop helper, that shows the item description, icon and description when in a shop". While a
+shop's list is up in the game (any of the five: Scuttle Town, Water Town, Oasis Town, the Zombie Caravan, Bandit Town),
+the Link screen shows the entry under the game's cursor instead of the quiet screen:
+- the title: the town's shop (WATER TOWN SHOP) and her gems;
+- the entry's icon (the inventory's, built from the ROM; for the boot, sash, cuff and tiara, the piece as her figure on
+  the SHANTAE tab wears it, one boot of the two), its name, its price (5 FOR 20 where one purchase brings more than one),
+  and how many she has, or whether she has that gear piece;
+- the game's own description, the words the shop types out two lines at a time, all at once (read from the ROM);
+- in red, what's wrong with buying it now: NEED n MORE GEMS (the game says so and sells nothing), NO MORE WILL FIT or
+  ONLY n MORE WILL FIT (counts stop at 99 and the game still takes the whole price), YOU HAVE IT ALREADY (the game sells
+  her a gear piece again, whether or not its list says OUT);
+- the shop's entries along the bottom, the cursor's framed in gold and those not worth buying now faint.
+
+It follows the cursor through Buy it?, Thanks!, too few gems and Exit's Yes/No, and goes at Come again! (the quiet
+screen, as in the greeting, then the page when she walks). Nothing to tap but FF, and BACK TO GAME when the Link screen
+covers the game; paused, it dims like every other view. The list is found by the script the game runs it with, in the
+shopkeeper's object (SHANTAE-RAM.md "Shops"), never by the list's workspace, which the game doesn't clear.
+- Shantae Dual only (`DUAL && !RA`): in RetroArch mode the shared page draws and acts as before, so Shantae Link would
+  need a build of its own to get it. Shantae Link 0.21 (Dec 17) has it (`linkapp/README.md`).
+- **Code:** `link.js` (`shopTick`, `shopTable`, `drawShop`, `shopEntry`, `gearPic`; the app tour waits while a shop is
+  up). The Java is 0.65's but for the version, and the library is 0.65's byte for byte.
+- **Found on the way**, on the driver: with too few gems the game never asks Buy it?; a B on Exit within about 16 frames
+  of the last Down is dropped; after Exit's No the game moves its cursor up to the entry above Exit (the card follows).
+- **Checked** on the desktop driver and in headless Chromium, not yet on a device: `tests/shoptest.py` (new, 634
+  checks). The other page suites pass as with 0.65: the quiet screen (471), the end card (241), the app tours (6,984),
+  Shantae Link's view in RetroArch mode unchanged (230), LINK BUTTONS (NORMAL pixel for pixel as 0.64's page), the boss
+  panel, the caravan, the open-area map, the save cards, SINGLE SCREEN's panel, the launcher, auto dance, the bestiary,
+  and linktest in both modes.
+
+## The Dual Playbook's standard features (0.65)
+The user's Dec 16 question, "Is shantae up to date with features standard in playbook?", found 13 of the Dual Playbook's
+standard features missing here or done another way. The answer to building them was "Everything but 13", so 0.65 has the
+first 12 (not the encounter table). All of it is Shantae Dual's: in RetroArch mode the shared Link page draws and acts as
+before.
+- **Crash reports** (Playbook 15; Wario Land 2 Dual 0.17's `CrashReport`, `CrashCollect` and `native/crashlog.c`). While
+  the app runs it keeps a trail of the steps that matter: the start, the ROM, the sound, the first picture, the menu, the
+  background, and errors on the Link page and the menu. A Java error on any thread writes its own file, and so does a
+  native crash, whose handler then hands the crash back to Android. The handler follows frame pointers for the call chain,
+  so the library now builds with `-fno-omit-frame-pointer`. When a run ended badly (a crash, or the app gone while it was
+  on screen), the next start puts it all in one report, with Android's own record of how the app ended (Android 11 and
+  up), the device and its displays, a fixed list of settings (never the RetroAchievements name or token), the ROM and the
+  app's log lines. It's saved in `Android/data/com.jack.shantaedual/files/reports`, and the newest 10 are kept. A box says
+  what happened and offers **Save next to ROM**: the folder picked there (the picker opens at the ROM's) gets later
+  reports by itself.
+- **IMPORT SAVE and EXPORT SAVE** under SETTINGS > SYSTEM (Playbook 16; Wario Land 2 Dual 0.20's `SaveFile`): the game's
+  battery save in and out as an `.srm` file, RetroArch's or another emulator's. A file is taken only if it holds a game
+  Shantae itself would take. Each of its three files is the save block and then its sum, inverted, which the file screen
+  checks (`04:4CA2`); `tests/save/verdict.py` holds the app's check against the file screen's own answers on the driver.
+  RetroArch's compressed files (RZIP) are opened; for a zstd one the app says TURN OFF SAVE COMPRESSION. IMPORT asks
+  REPLACE SAVE AND STATES?, then sets the old save and every save state aside together in `files/save-backups` (the newest
+  3 are kept), because a state carries the save RAM and would bring the old save back. IMPORT works from the launcher
+  only, as a running game would write its own save over the new one. EXPORT writes the save as it is now (a running
+  game's first), and only when it holds a game.
+- **The end card in SINGLE SCREEN** (Playbook 05; Wario Land 2 Dual 0.22's): SAVE shrinks the panel to a box at the
+  screen's right edge, 4:3 and 30% of the screen's height, with the time, the date and the signature, so the credits
+  show. A tap on the box brings the whole card back, signed, with CLOSE. CLOSE, or shutting the panel while the box is up
+  (the arrow, LINK PANEL, Back, the pause menu), shuts the card for the rest of the credits.
+- **The date and time beside the signature field** (Playbook 05 "End report"), on every Dual screen: the date over the
+  time, on the field's row, and DEV CODES USED on the SIGN row, so the field keeps its size. A signature drawn before the
+  screen changed shape is stretched to the new field (Super Mario Advance Dual 0.32's way); 0.22-0.64 started a blank one.
+  Shantae Link's card kept the date and time over the rows until Link 0.21 (Dec 17), which has them beside the field too.
+- **CONTROLLER BUTTONS** (SETTINGS > CONTROLS; Playbook 05 "Remapping" and "Combos", River King Dual 0.23's `Keymap` and
+  page): every function takes any key. A key already in use swaps with the one it replaces, pad and keyboard keys are kept
+  apart, and BACK is never bound. MENU, FAST, SAVE and LOAD are named in full, and REWIND is new (held; no key at first).
+  Then COMBOS: hold the COMBO KEY (L3) and press L1 to save slot 1, L2 to load slot 1, R1 for fast forward, or hold X (the
+  top face button) to rewind. The combo key and each combo's key can be changed too, and RESET TO DEFAULT puts all of them
+  back. A 0.64 setup keeps its keys.
+- **REWIND** (SETTINGS > GAMEPLAY, on by default; `native/rewind.c`, River King Dual 0.23's): the core keeps a state after
+  every frame, each older one as what turns the next one back into it, in about 16 MB. While its key or combo is held the
+  game steps back a frame at a time with no buttons and no sound, and says REWIND; play goes on from there when it's let
+  go. The game's own battery save is never undone. Loading a state, CONTINUE, a reset, a new game or REWIND OFF clears the
+  history. The line under the setting says which keys hold it. In the driver a minute of play took 2.2 MB of history, and
+  3,600 frames ran in 1.03 s with it on against 0.97 s off.
+- **FAST FORWARD is a toggle** (Playbook 05): the FAST FORWARD key (R1) and its combo turn it on or off, with FAST FORWARD
+  or NORMAL SPEED on the game screen, as the Link screen's FF button already did; 0.26-0.64 ran fast only while the key was
+  held. A new game starts at normal speed. QUICK SAVE and QUICK LOAD now say what they did too.
+- **L2 and R2 sent as axes** count as the L2 and R2 keys: QUICK SAVE and QUICK LOAD by default, and with L3 held, LOAD SLOT
+  1. 0.1-0.64 read only the keys, so pads that send their triggers as axes had neither.
+- **TOUCH PAD AUTO follows the controllers** (Playbook 05 "Touch pad"): shown while none is connected, hidden as soon as one
+  connects and back when it goes. A handheld's own buttons count as one. 0.1-0.64 hid the pad at the first press on a
+  controller and never brought it back. CONTROLS says which way AUTO went (CONTROLLER ON: PAD HIDDEN, or NO CONTROLLER: PAD
+  SHOWN). An install from before 0.65 moves to AUTO unless its pad was set to OFF.
+- **The quiet screen** (Playbook 05): when the Link screen has nothing useful to tap (scenes, talk that takes away
+  movement, area changes and their fades, the title, file select and the intro, and while no game runs), it shows the
+  game's logo, at half strength and centred, on the night sky, with only the FF button (and BACK TO GAME when the Link
+  screen covers the game; SINGLE SCREEN's arrow stays). The logo is put together from the ROM's title screen when the page
+  starts (its tiles and the 18 sprites that finish it), so nothing from the game ships. Two polls in a row start it and
+  three end it, so a one-frame flicker doesn't flash it. While the pause menu is over the game, the page keeps its last
+  view, dimmed to 40%, and takes no taps. In Dual it replaces the waiting screen and its gear (0.47-0.64). Known limits:
+  talk on a town's street isn't told apart from walking there (the game's state is 5 for both), and a transformation
+  shows the logo for about a second.
+- **Launcher and pause menu** (Playbook 05 "Launcher and pause", Portrait of Ruin Dual 0.35's): the pause menu reads
+  RESUME, LINK SCREEN or LINK PANEL, SAVE STATES, ACHIEVEMENTS (while a set is loaded), SETTINGS, RESET (asks), QUIT TO
+  TITLE. The launcher reads CONTINUE (when there's a place to go back to), START GAME (dim until there's a ROM; it asks
+  LOSE CONTINUE'S PLACE? when there is one), SAVE STATES (dim while no slot is saved, since it can only load here),
+  ACHIEVEMENTS, PICK ROM or CHANGE ROM (the cursor starts on PICK ROM), SETTINGS, EXIT. The cursor passes over dim rows.
+  The foot gives the version, the core and its licence, and how the screens are used, on one line where it fits; the
+  device and screen size moved to SETTINGS > SYSTEM. 0.60-0.64 had NEW GAME or START, LOAD STATE and SELECT ROM.
+- **A wrong ROM never replaces a good one** (Playbook 02, after Mario 2 Dual): a picked file whose header doesn't name
+  Shantae is refused with NOT SHANTAE (USA), and the ROM in use stays. 0.1-0.64 took it, and the launcher said UNKNOWN ROM.
+  A Shantae ROM with another CRC is still taken (UNKNOWN ROM, as before).
+- **Licences:** gambatte's GPL v2 text now ships in the APK under `assets/licenses`, beside rcheevos' MIT text (there
+  since 0.61) and WIDE VIEW's, and SETTINGS > SYSTEM names all three and where the texts are.
+- **Code:** Java (`MainActivity`, new `Keymap`, `CrashReport`, `CrashCollect` and `SaveFile`, `PanelGeom`, `DualLayout`,
+  `Gb`), the pages (`link.js`, `map.js`, `menu.js`) and native (new `rewind.c` and `crashlog.c`; `gbjni.c`, `gbcore.c`,
+  `drive.c`, the Makefile's `SD_REWIND` and `SD_CRASH`). ASSET_VERSION stays 3.
+- **Checked** on the desktop driver and in headless Chromium (the tests are under Test), not yet on a device:
+  - New: rewind (every step back rebuilds the state played at that frame, WIDE VIEW's sides as in play, the battery save
+    kept, 3,600 states in 2,199 KB of the 16 MB), CONTROLLER BUTTONS (74), crash reports (32 native, 27 Java), IMPORT and
+    EXPORT SAVE (the game's own verdict on 38 files, 35 more checks), the quiet screen (471), the end card (241), the
+    launcher and pause menu (66).
+  - As before: the app tours (6,984), the boss panel in both modes (106), save states (85 and 66), the caravan (187),
+    the open-area map (54), Shantae Link's view in RetroArch mode unchanged (230), the playthrough to THE END (68),
+    RetroAchievements (112, 840 and 209; its cards 4,372,691), LINK BUTTONS (NORMAL pixel for pixel as 0.64 in play),
+    WIDE VIEW, area-change flashes (44 changes, 25,148 frames), the spawn window (68 places), SINGLE SCREEN, the
+    bestiary, auto dance and its beat, FrameQueue, icons, menus and linktest in both modes.
+  - Found on the way: the first build took any `$C3D5` as quiet. It is 2 all through the Tinkertank's fight, which is
+    played, so the Link screen would have shown the logo instead of the boss panel there. Only 1 counts now, and the
+    quiet test loads every boss fight.
+
+## RetroAchievements cards: the whole heading (0.64)
+The cards over the game (0.61) gave their heading one line, cut with "..." past it. Beside RA's picture a 16:9 screen
+has room for 23 letters, so on the Retroid Pocket Duo "ACHIEVEMENT UNLOCKED: 5 POINTS" showed as "ACHIEVEMENT
+UNLOCKED..." and "RETROACHIEVEMENTS: SOFTCORE" as "RETROACHIEVEMENTS:..."; without a picture (28 letters) an unlock's
+points were still cut. Found while filming the sizzle reel, not on a device.
+- **The whole heading, always:** it breaks only between words, and first after its colon (ACHIEVEMENT UNLOCKED: over
+  5 POINTS). Beside the picture it takes up to 2 lines, which holds every heading on 16:10 screens and wider (the Duo's
+  16:9 too). Where that isn't enough (an unlock on 3:2 and narrower, the set's card on 4:3 and narrower) the heading
+  goes across the top of the card with the picture under it: 2 lines from 4:3 up, 3 on narrower views (10:9:
+  ACHIEVEMENT / UNLOCKED: / 5 POINTS). A word longer than the card's inside (RETROACHIEVEMENTS: on a 10:9 view) widens the card into
+  its margins. The title keeps its 2 lines and the description its 3, as before.
+- **STRETCH:** the cards' letters are as tall as the picture's rows. With STRETCH on a screen taller than 10:9 the
+  picture is squeezed sideways, so the letters came out too big for the width: on an upright 1080 x 2400 phone the view
+  was 65 game pixels wide and every heading showed as 5 letters ("RETRO...", "ACHIE..."). There the cards now take the
+  narrower of the picture's two scales, so every view is at least 160 game pixels wide.
+- **Still cut, as in 0.63:** on a 10:9 view a few of the app's own descriptions run past their 3 lines (not logged in,
+  offline, a set finished, with its picture).
+- **Code:** `CardLayout.java` (new, plain Java) lays the card out and `GameView.drawCard` draws it. Only the Java
+  changed: the .so and the pages are 0.63's byte for byte. Shantae Link shows no cards (RetroArch does its own): no build.
+- **Test:** `tests/cardtest.py`, under Test.
+
+## RetroAchievements glue rewritten (0.63)
+0.61's glue came down from SeedlessDS's `ra_client.c` (through Portrait of Ruin Dual, Secret of Mana Dual and Wario
+Land 2 Dual 0.14). That file is GPL-3.0-or-later, and code under that licence can't share `libshantaedual.so` with
+gambatte (GPL-2.0-only).
+- **New code:** `native/ra.h`, `native/ra.c` and `native/rajni.c` are written afresh from rcheevos' own API
+  (`native/rcheevos/include/rc_client.h`, MIT) and what this app needs. Like the rest of the app's own code they are
+  GPL-2.0-or-later. rcheevos, `Ra.java`, `Native.java` and `gbjni.c` are unchanged, and so are the calls they make and
+  the text `Ra.java` reads.
+- **Nothing changes in play:** the same memory map, requests, cards, ACHIEVEMENTS list and state files (`slot1.st.ra`
+  and so on). Your login and the progress kept beside your states carry over.
+- **Checked against 0.62's glue:** `tests/cheevos/jvm` (the app's JNI calls over a mock RetroAchievements server, with
+  `-Xcheck:jni`) passes 121 of 121 on both. Both send the same 38 requests (two swap places, from thread timing) and
+  give the same ACHIEVEMENTS list apart from file paths and unlock times. The 15 other files the test writes are byte
+  for byte the same, and there are no JNI warnings. `tests/cheevos/ramap.sh`: 209 of 209 on the real core over 19
+  driver states.
 
 ## App tours (0.62)
 Two tours, after the Dual Playbook's (Xenogears, Secret of Mana Dual): a card with a title, a few sentences, SKIP (BACK
@@ -122,7 +283,8 @@ Shantae (USA) has a RetroAchievements set, and Shantae Dual now earns it in soft
 - **Pictures:** RA's badges and the game's icon are downloaded on the device the first time a set loads and kept in the
   app's files (`ra-badges`); none ship in the APK.
 - **Code:** rcheevos 12.3.0 (MIT, unmodified, `native/rcheevos`; its licence in `assets/licenses`), the glue in
-  `native/ra.c` and `native/rajni.c` (after Portrait of Ruin Dual's and Wario Land 2 Dual 0.14's), `Ra.java` for
+  `native/ra.c` and `native/rajni.c` (0.61's after Portrait of Ruin Dual's and Wario Land 2 Dual 0.14's; new code in
+  0.63, above), `Ra.java` for
   requests, pictures, cards and the menu's view. Requests say `ShantaeDual/0.61 (Android n) rcheevos/12.3`. The recomp
   alpha has none of it (its library has no RA calls, so the rows don't show).
 
@@ -307,9 +469,53 @@ apt: clang lld llvm aapt zipalign apksigner dalvik-exchange openjdk-17-jdk-headl
   launcher's rows and the ACHIEVEMENTS page at six screen shapes (fit, the game's letters, groups, statuses, cuts at a
   word, badges grey while locked, d-pad and touch; 840 checks; `--standin` draws no ROM font, for sharing).
   `tests/cheevos/ramap.sh` checks `ra.c`'s memory map against the real core over 19 driver states (209 checks).
+- RetroAchievements' cards over the game (0.64): `tests/cardtest.py [OUT]` runs `CardLayout.java` and `Ra.java` on a
+  desktop JVM (`tests/CardLayoutTest.java`, with stand-ins for the core, the store and the screen). It takes the cards
+  Ra.java itself makes (all 11 of its `ui.card(...)` calls, which the test counts in the source: 113 cards, every event,
+  unlocks of 0 to 100 points, a long title and description) and lays each out at every view width from 160 to 300 game
+  pixels in eighths, with and without its picture, and on 18 screens through GameView's own sums (the Duo with WIDE
+  VIEW on and off and INTEGER, 21:9 to 10:9, the Link side panel, square, an upright phone, STRETCH). Checks: the
+  heading whole, its lines (2 beside the picture, 3 across the top), the card inside the view and the game's 144 rows,
+  every line and the picture inside the card and clear of each other; 4,372,691 checks. Each screen's headings print
+  beside 0.63's. OUT: before-and-after sheets for five screens, in a stand-in font with a grey checker for the picture
+  (nothing from the game: safe to share).
 - App tours (0.62): `tests/tourtest.py [OUT]` (`TOURPART=launcher|link`, `TOURLINK=fit|flow|previews`). The launcher's in
   eight launcher cases at five screen shapes; the Link screen's over driver dumps (a town street, a labyrinth, a field,
   the Tinkertank's fight) at six shapes, three LINK BUTTONS sizes and SINGLE SCREEN's panel. Every step: its tab, the card
   on the screen and clear of the gold frame, the frame round the right part, every line inside the card and drawn. Then
   taps, the d-pad, when the Link tour starts and hides, the player's tab and map card back, the seen mark, APP TOUR.
   `OUT/previews`: the Link tour with nothing from the ROM, safe to share; the other shots have the ROM's font and maps.
+  Since 0.65 the title's Link screen is the quiet screen, and the test expects it there.
+- The shop helper (0.66): `tests/shoptest.py [OUT] [RENDERDIR]` makes its own driver states from d4.st (all five shops'
+  lists, and the counter before the talk, in `/home/claude/work/shop_t`), checks the list's workspace and `$C000` against
+  the ROM's tables (decoded in the test, apart from link.js), plays the game's rules the card warns about (too few gems,
+  a count at 99, a buy that only partly fits, gear she has), and records the moments round the list every 6 frames (the
+  greeting, Buy it? with Yes and with No, too few gems, Exit with No and with Yes). The page fed those dumps: up exactly
+  while the list is (the node rule worked out in the test too), the quiet screen in the greeting and at Come again!, every
+  entry of every shop with its words and warnings, nine screen shapes with LINK BUTTONS and SINGLE SCREEN (everything
+  inside the panel, nothing overlapping), only FF to tap, paused, over the game, no ROM, Shantae Link's RetroArch mode.
+  It also runs the node rule over every stored driver dump outside the shop folders (none may trip it). OUT: previews in
+  the page's fallback font with stand-in words and no icons (safe to share); RENDERDIR: the real thing (game art).
+- The Dual Playbook's standard features (0.65):
+  - `bash tests/rewind/rewind.sh`: REWIND on the driver (`rw`, `back`, `step1`, `rwinfo`): every step back held against
+    the state played at that frame, the pictures while rewinding against the pictures in play (WIDE VIEW's sides too), the
+    battery save kept, what clears the history, and the cost.
+  - `bash tests/keymap/keymap.sh`: `Keymap` on a desktop JVM (`KeymapTest.java`: defaults, swaps, the combos, a 0.64
+    setup's keys) and the CONTROLLER BUTTONS page in headless Chromium.
+  - `bash tests/crash/run.sh`: `crashlog.c` on real crashes in child processes, and `CrashReport` on a desktop JVM.
+  - `bash tests/save/run.sh`: `SaveFile`'s check against the file screen's own answers on the driver (`verdict.py`:
+    the game's new-game save, the debug game's in each file, damaged, blank and random files), RZIP, the set-aside
+    folder and its pruning.
+  - `tests/quiettest.py [OUT] [RENDERDIR]`: the quiet screen from driver dumps of the title, file select, intro, a scene,
+    talk, an area change, a street, the inventory, play, the credits and every boss fight (bosstest.py's dumps): when it
+    comes and goes, the logo from the ROM (119 x 40, 1887 pixels of ink) at half strength and centred within a pixel, FF
+    the only tap, the paused view at 40%, seven screen shapes. OUT has previews with nothing from the ROM; RENDERDIR has
+    the real logo (game art).
+  - `tests/cardsmalltest.py [OUT]`: the end card in SINGLE SCREEN (PanelGeom on a desktop JVM, the page at the box's
+    size), the tap back to the card with CLOSE, shutting the panel, the date beside the field and a signature kept at
+    every shape. OUT has the ROM's font.
+  - `tests/launchertest.py`: the launcher's and pause menu's rows and foot, SETTINGS > SYSTEM's rows and licence lines,
+    IMPORT SAVE's question.
+  - `tests/buttonstest.py [OUT] [--old=ZIP]`: LINK BUTTONS' NORMAL against 0.64's page by default (its source zip beside
+    the repo; the 0.47 zip it used is gone), then LARGE and LARGER. The title and Risky's talk at Dribble Fountain (its
+    "game" dump) now give the quiet screen; that dump's tabs are compared with the game state set to play.

@@ -73,6 +73,7 @@ if a.ra:
                   version='1.21.0', memErr='', host='127.0.0.1', port=55355, age=5)
     rominfo = '' if st_ == 'norom' else json.dumps(dict(name='Shantae (USA).gbc', crc='e994b59b' if st_ != 'badrom' else '12345678', ok=st_ != 'badrom'))
     mock = """
+try { localStorage.setItem('sd.tour', '1'); localStorage.setItem('sd.setupTour', '1'); } catch (e) {}   // Link 0.21: both tours seen
 var ROMALL = '%s', romBin = atob(ROMALL), BLK = %s;
 window.__setRA = function (b) { BLK = b; };
 window.__sent = [];

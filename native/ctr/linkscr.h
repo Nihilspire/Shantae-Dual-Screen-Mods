@@ -16,21 +16,34 @@ typedef struct {
     const uint8_t *rom; size_t romLen;            /* the player's ROM (the map reads the level data from it) */
     unsigned buttons;                             /* Game Boy buttons held: libretro joypad bits (Select = bit 2) */
     unsigned fps;                                 /* emulated frames in the last second, for the corner (0 = hide) */
+    unsigned ff;                                  /* 0.28: the fast-forward button held (FF lights while it is) */
 } LinkIn;
 
 /* Loads the font (LZSS at 0x3964A3) and builds the inventory icons and Shantae from the player's ROM. Returns 0 when the
  * ROM is too short. */
 int link_init(const uint8_t *rom, size_t len);
-/* Every emulated frame: catches the inventory icons, and draws a new room's map a few rows at a time. */
+/* Every emulated frame: catches the inventory icons, and draws a new room's map a few rows at a time. 0.28: ten times a
+ * second it also looks for a shop's list, a quiet moment and a calm one for the first tour (Dual 0.62, 0.65, 0.66). */
 void link_work(const LinkIn *in);
-/* Draws the page; returns 1 when anything changed (the frontend can skip the copy otherwise). */
+/* Draws the page; returns 1 when anything changed (the frontend can skip the copy otherwise). 0.28: in place of the page,
+ * the quiet screen (the game's logo, dimmed) at the title, file select, the intro, scenes, talk and area changes, and the
+ * shop card while a shop's list is up; the app tour's card over the page. */
 int link_draw(uint16_t *fb, const LinkIn *in);
 /* A tap at (x, y) in Link screen pixels: switches page, equips an item (returns the item 0-11 to write to $CA84),
- * LINK_TAP_MENU for the gear in the top right corner, or -1 for nothing to do. */
+ * LINK_TAP_MENU for the gear in the top right corner (0.28: or a tap anywhere but FF on the quiet screen and the shop
+ * card, which have no gear), or -1 for nothing to do. */
 #define LINK_TAP_MENU (-2)
 int link_tap(int x, int y, const LinkIn *in);
+/* 0.28 (Dual Playbook 05): FF in the tab bar's right corner, on until tapped again. -1 reads, 0 off, 1 on, 2 toggles;
+ * returns the setting (not kept in the settings file). The frontend runs fast while it's on or its button is held. */
+int link_ff(int mode);
+/* 0.28: the Link screen's app tour (Dual 0.62; Dual Playbook 14). -1 reads the step (-1: none), 0 ends it as SKIP does
+ * (seen), 1 starts it (the menu's APP TOUR does that too), 2 (tests) never starts it by itself in this run */
+int link_tour(int act);
+/* tests (0.28): one line on what the Link screen last drew: "view=page|quiet|shop|card ff=..." (linkhost prints it) */
+size_t link_info(char *buf, size_t cap);
 
-/* The menu behind the gear (the game is paused while it's open): PAUSED (RESUME, SAVE STATES, SETTINGS, QUIT), SETTINGS,
+/* The menu behind the gear (the game is paused while it's open): PAUSED (RESUME, SAVE STATES, SETTINGS, APP TOUR, QUIT), SETTINGS,
  * and (0.26, the Dual Playbook's 12-save-states.md) SAVE STATES: four cards, each with a picture of the game when it was
  * saved, SLOT n, when, the place, and SAVE and LOAD. SAVE on a used slot and LOAD ask by a second press (SURE?, 3 s); the
  * D-pad and A work them too, B is BACK. The frontend owns the files (slots.c) and fills this in. */

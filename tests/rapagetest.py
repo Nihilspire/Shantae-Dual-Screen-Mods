@@ -62,6 +62,7 @@ STATUS = json.dumps(json.dumps(dict(linked=True, state='PLAYING', system='game_b
                                     version='1.21.0', memErr='', host='127.0.0.1', port=55355, age=5)))
 ROMINFO = json.dumps(json.dumps(dict(name='Shantae (USA).gbc', crc='e994b59b', ok=True)))
 MOCK = """
+try { localStorage.setItem('sd.tour', '1'); localStorage.setItem('sd.setupTour', '1'); } catch (e) {}   // Link 0.21: both tours seen
 var ROMALL = '%s', romBin = atob(ROMALL), BLK = %s;
 window.__sent = [];
 window.RA = { version: function () { return '0.1'; },

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tests/cheevos/menutest.py [OUT] [--standin] - RetroAchievements in the menus (0.61, Dual Playbook 13), in headless
 Chromium with a stand-in Host. Wario Land 2 Dual 0.14's tests/ramenutest.py for this menu. Checked:
-  - the pause menu's ACHIEVEMENTS row (under SAVE STATES, only while a set is loaded), the launcher's (under LOAD STATE),
+  - the pause menu's ACHIEVEMENTS row (under SAVE STATES, only while a set is loaded), the launcher's (under SAVE STATES),
     SETTINGS' RETROACHIEVEMENTS row (before SYSTEM, ON / OFF, left and right don't switch it; none without RA, as in the
     recomp alpha);
   - the RETROACHIEVEMENTS page in each state MainActivity.raJson gives (off, not logged in, logging in, failed, token
@@ -239,7 +239,8 @@ with sync_playwright() as p:
         for stn in ('set', 'nologin'):
             ctx, pg, errs = open_menu(b, vw, vh, 'launcher', RA_STATES[stn])
             rows = st(pg)['rows0']
-            want = ['CONTINUE', 'NEW GAME', 'LOAD STATE'] + (['ACHIEVEMENTS'] if stn == 'set' else []) + ['SETTINGS', 'EXIT']
+            # 0.65: the standard rows (0.61-0.64: CONTINUE, NEW GAME, LOAD STATE, [ACHIEVEMENTS], SETTINGS, EXIT)
+            want = ['CONTINUE', 'START GAME', 'SAVE STATES'] + (['ACHIEVEMENTS'] if stn == 'set' else []) + ['CHANGE ROM', 'SETTINGS', 'EXIT']
             check(rows == want, f'{sz} launcher {stn}: {rows}')
             T = texts(pg); out, over, font = fits(T, st(pg)['W'], st(pg)['H'])
             check(not out and not over and not font, f'{sz} launcher {stn}: fits {out} {over} {font}')

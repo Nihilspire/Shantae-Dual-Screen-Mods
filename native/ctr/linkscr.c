@@ -1,8 +1,11 @@
 /* linkscr.c - Shantae Dual 3DS Link screen (alpha): SHANTAE and PROGRESS pages, the dance list on Select.
  * A C port of the parts of assets/link (shantae.js, link.js, world.js) that need no browser. RAM layout and names:
- * SHANTAE-RAM.md. Graphics: the font comes from the player's ROM; hearts, bars and frames are drawn here. */
+ * SHANTAE-RAM.md. Graphics: the font comes from the player's ROM; hearts, bars and frames are drawn here.
+ * 0.28 (Android Dual 0.62-0.66): the quiet screen with the game's logo, the shop card, the end card's date beside the
+ * signature, the app tour and an FF button. */
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <time.h>
 #include "linkscr.h"
 
@@ -33,11 +36,13 @@ static void lzss(const uint8_t *src, size_t n, uint8_t *out, int len, int skip) 
     }
 }
 static void buildFromRom(const uint8_t *rom, size_t len);
+static void buildLogo(const uint8_t *rom, size_t len);
 int link_init(const uint8_t *rom, size_t len) {
     if (len < 0x3964A3 + 0x1000) return 0;
     lzss(rom + 0x3964A3, len - 0x3964A3, font, 0x800, 0x1000);        /* tiles $100-$17F of the HUD/font tileset */
     haveFont = 1;
     buildFromRom(rom, len);                                           /* the icons and Shantae */
+    buildLogo(rom, len);                                              /* 0.28: the quiet screen's logo */
     return 1;
 }
 
@@ -427,6 +432,206 @@ static void drawFigLayer(int f, int x, int y, int a) {
     }
 }
 
+/* ------------------------------------------------------------------ 0.28 drawing helpers */
+static void rect565(int x, int y, int w, int h, uint16_t c) {   /* a colour that isn't in COL */
+    for (int j = y; j < y + h; j++) if (j >= 0 && j < FH)
+        for (int i = x; i < x + w; i++) if (i >= 0 && i < FW) F[j * FW + i] = c;
+}
+/* text k times the size (each font pixel k x k), mixed a/256 over what's there; as the page's G.text it leaves out the
+ * font's frame pieces ([ \ ] { | }), which ROM words can hold: the shop card, the tour, the quiet screen's fallback */
+static void textK(const char *s, int x, int y, int c, int k, int a) {
+    if (link_text_hook) link_text_hook(s, x, y, c, k);
+    for (; *s; s++, x += 8 * k) {
+        int ch = (unsigned char)*s;
+        if (!haveFont || ch <= ' ' || ch >= 127 || strchr("[\\]{|}", ch)) continue;
+        const uint8_t *t = font + ch * 16;
+        for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) {
+            if (!((t[j * 2] >> (7 - i)) & 1) || ((t[j * 2 + 1] >> (7 - i)) & 1)) continue;
+            for (int v = 0; v < k; v++) for (int u = 0; u < k; u++) {
+                int px = x + i * k + u, py = y + j * k + v;
+                if (px >= 0 && px < FW && py >= 0 && py < FH) F[py * FW + px] = a >= 256 ? COL[c] : blend565(F[py * FW + px], COL[c], a);
+            }
+        }
+    }
+}
+/* one of the font's HUD icons with its two colours (the page's G.glyph(ink, shade)): the gem, 0x0B */
+static void glyph2(int ch, int x, int y, int c1, uint16_t c2) {
+    if (!haveFont || ch < 0 || ch > 127) return;
+    const uint8_t *t = font + ch * 16;
+    for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) {
+        int v = ((t[j * 2] >> (7 - i)) & 1) | (((t[j * 2 + 1] >> (7 - i)) & 1) << 1);
+        if ((v == 1 || v == 2) && x + i >= 0 && x + i < FW && y + j >= 0 && y + j < FH) F[(y + j) * FW + x + i] = v == 1 ? COL[c1] : c2;
+    }
+}
+/* a picture (px where a is set) in a box-wide square at (x, y): s times as big, or the most whole times that fit; bigger
+ * than the box, its middle at 1x (link.js drawFit). alpha < 256 mixes it over what's there */
+static void blitFit(const uint16_t *px, const uint8_t *a, int w, int h, int x, int y, int box, int s, int alpha) {
+    int sx = 0, sy = 0, cw = w, ch = h, k = s;
+    if (w <= 0 || h <= 0) return;
+    if (w > box || h > box) { cw = w < box ? w : box; ch = h < box ? h : box; sx = (w - cw) >> 1; sy = (h - ch) >> 1; k = 1; }
+    else { if (box / w < k) k = box / w; if (box / h < k) k = box / h; }
+    int dx = x + ((box - cw * k) >> 1), dy = y + ((box - ch * k) >> 1);
+    for (int j = 0; j < ch * k; j++) for (int i = 0; i < cw * k; i++) {
+        int o = (sy + j / k) * w + sx + i / k, X = dx + i, Y = dy + j;
+        if (!a[o] || X < 0 || X >= FW || Y < 0 || Y >= FH) continue;
+        F[Y * FW + X] = alpha >= 256 ? px[o] : blend565(F[Y * FW + X], px[o], alpha);
+    }
+}
+/* the page's 8x8 right arrow (link.js arrow 'R': EXIT in a shop) at k times the size */
+static void arrowR8(int x, int y, int k, int c) {
+    static const uint8_t R[4][4] = { { 6, 3, 1, 2 }, { 5, 2, 1, 4 }, { 4, 1, 1, 6 }, { 1, 3, 3, 2 } };
+    for (int i = 0; i < 4; i++) rect(x + R[i][0] * k, y + R[i][1] * k, R[i][2] * k, R[i][3] * k, c);
+}
+/* lines of at most n letters (a longer word is cut), as link.js tourWrap; returns how many */
+#define WRAP_W 48
+static int wrapText(const char *s, int n, char out[][WRAP_W], int max) {
+    char line[WRAP_W]; int ll = 0, nl = 0;
+    if (n < 1) return 0;
+    if (n > WRAP_W - 1) n = WRAP_W - 1;
+    #define PUSH(p, l) do { if (nl < max) { memcpy(out[nl], (p), (size_t)(l)); out[nl][(l)] = 0; nl++; } } while (0)
+    for (const char *p = s; *p; ) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *q = p; while (*q && *q != ' ') q++;
+        int wl = (int)(q - p);
+        while (wl > n) { if (ll) { PUSH(line, ll); ll = 0; } PUSH(p, n); p += n; wl -= n; }
+        if ((ll ? ll + 1 + wl : wl) <= n) { if (ll && wl) line[ll++] = ' '; memcpy(line + ll, p, (size_t)wl); ll += wl; }
+        else { PUSH(line, ll); memcpy(line, p, (size_t)wl); ll = wl; }
+        p = q;
+    }
+    if (ll) PUSH(line, ll);
+    #undef PUSH
+    return nl;
+}
+/* s in at most n letters: cut with "." (link.js fit) */
+static void fitText(char *d, size_t cap, const char *s, int n) {
+    int l = (int)strlen(s);
+    if (l <= n) { snprintf(d, cap, "%s", s); return; }
+    if (n < 2) { snprintf(d, cap, "%.*s", n > 0 ? n : 0, s); return; }
+    int k = n - 1; while (k > 0 && s[k - 1] == ' ') k--;
+    snprintf(d, cap, "%.*s.", k, s);
+}
+
+/* ------------------------------------------------------------------ the game's logo (0.28, link.js buildLogo, Dual 0.65)
+ * As the title screen shows it (SHANTAE-RAM.md "Title screen"), the top 6 rows of the picture: the BG, a 20 x 18 map of
+ * (tile, attribute) at 0x342B85 and its palettes at 0x34221C, the letters being the palette-1 cells, tile t at 0x1000 + 16t
+ * of the tileset LZSS-packed at 0x3417D6; and 18 sprites, the letters' highlights, palettes at 0x3773B4 and tiles in the
+ * raw runs after them (LOGO_SPR: OAM y, x, tile, attribute). The red backdrop (palettes 0 and 5) is keyed away by a flood
+ * fill over its reds. What's left, cut to its ink: 1887 pixels, 119 x 40. */
+#define LOGO_BW 160
+#define LOGO_BH 48
+static uint16_t logoPx[LOGO_BW * LOGO_BH];
+static uint8_t logoA[LOGO_BW * LOGO_BH];
+static int logoW, logoH, logoInk;                               /* logoInk 0: no logo (the name instead) */
+static const uint8_t LOGO_SPR[18][4] = { {28,127,1,10}, {28,111,3,10}, {28,95,5,10}, {28,80,7,10}, {28,72,9,10}, {19,50,11,10},
+    {16,33,13,10}, {16,25,15,10}, {47,134,17,8}, {47,126,19,8}, {47,116,21,8}, {47,66,23,8}, {47,51,25,8}, {47,43,27,8},
+    {47,35,29,8}, {47,27,31,8}, {47,78,33,8}, {47,107,35,8} };
+static int lbits(const uint8_t *T, int a, int x, int y) { return ((T[a + 2 * y] >> (7 - x)) & 1) | (((T[a + 2 * y + 1] >> (7 - x)) & 1) << 1); }
+static int lcol(const uint8_t *P, int p, int q) { return P[p * 8 + q * 2] | P[p * 8 + q * 2 + 1] << 8; }
+static void buildLogo(const uint8_t *rom, size_t len) {
+    if (len < 0x3773B4 + 0x390) return;
+    const uint8_t *map = rom + 0x342B85, *pal = rom + 0x34221C, *blk = rom + 0x3773B4, *src = rom + 0x3417D6;
+    static uint8_t set0[0x2000], seen[LOGO_BW * LOGO_BH];
+    static int rgb[LOGO_BW * LOGO_BH];
+    static uint16_t queue[LOGO_BW * LOGO_BH];
+    /* the page's lzss over 0xA10 bytes (it reads 0 past them, within the flag byte it's in) */
+    { uint8_t ring[4096]; memset(ring, ' ', sizeof ring); memset(set0, 0, sizeof set0);
+      int r = 0xFEE, o = 0; size_t p = 0;
+      #define SB(i) ((i) < 0xA10 ? src[i] : 0)
+      while (o < 0x1550 && p < 0xA10) {
+          int f = SB(p); p++;
+          for (int b = 0; b < 8 && o < 0x1550; b++, f >>= 1) {
+              if (f & 1) { int c = SB(p); p++; set0[o++] = (uint8_t)c; ring[r] = (uint8_t)c; r = (r + 1) & 0xFFF; continue; }
+              int lo = SB(p), hi = SB(p + 1), pos = lo | (hi & 0xF0) << 4, k = (hi & 15) + 3; p += 2;
+              for (int j = 0; j < k && o < 0x1550; j++) { uint8_t c = ring[(pos + j) & 0xFFF]; set0[o++] = c; ring[r] = c; r = (r + 1) & 0xFFF; }
+          }
+      }
+      #undef SB
+    }
+    int back[8], nq = 0;
+    for (int q = 0; q < 4; q++) { back[q] = lcol(pal, 0, q); back[4 + q] = lcol(pal, 5, q); }
+    for (int y = 0; y < LOGO_BH; y++) for (int x = 0; x < LOGO_BW; x++) {
+        int k = y * LOGO_BW + x, o = 2 * ((y >> 3) * 20 + (x >> 3)), t = map[o], at = map[o + 1], c = -1;
+        for (int s = 0; s < 18 && c < 0; s++) {                     /* the first sprite in OAM order with ink here */
+            int X = x - LOGO_SPR[s][1] + 8, Y = y - LOGO_SPR[s][0] + 16;
+            if (X < 0 || X > 7 || Y < 0 || Y > 15) continue;
+            int tt = (LOGO_SPR[s][2] & 0xFE) | (Y >> 3), v = lbits(blk, tt < 0x10 ? 0xC1 + 16 * tt : 0x14E + 16 * tt, X, Y & 7);
+            if (v) c = lcol(blk, LOGO_SPR[s][3] & 7, v);
+        }
+        seen[k] = 0;
+        if (c >= 0) rgb[k] = c;
+        else if ((at & 7) == 1) rgb[k] = lcol(pal, 1, lbits(set0, 0x1000 + 16 * t, x & 7, y & 7));
+        else { rgb[k] = 0; seen[k] = 1; queue[nq++] = (uint16_t)k; }    /* the backdrop */
+    }
+    for (int qi = 0; qi < nq; qi++) {
+        int k1 = queue[qi], x1 = k1 % LOGO_BW, y1 = k1 / LOGO_BW;
+        for (int d = 0; d < 4; d++) {
+            int u = x1 + (d == 0 ? 1 : d == 1 ? -1 : 0), w = y1 + (d == 2 ? 1 : d == 3 ? -1 : 0), n = w * LOGO_BW + u, isBack = 0;
+            if (u < 0 || w < 0 || u >= LOGO_BW || w >= LOGO_BH || seen[n]) continue;
+            for (int b = 0; b < 8; b++) isBack |= rgb[n] == back[b];
+            if (!isBack) continue;
+            seen[n] = 1; queue[nq++] = (uint16_t)n;
+        }
+    }
+    int x0 = LOGO_BW, y0 = LOGO_BH, xe = -1, ye = -1, ink = 0;
+    for (int k = 0; k < LOGO_BW * LOGO_BH; k++) if (!seen[k]) {
+        int x = k % LOGO_BW, y = k / LOGO_BW; ink++;
+        if (x < x0) x0 = x;
+        if (x > xe) xe = x;
+        if (y < y0) y0 = y;
+        if (y > ye) ye = y;
+    }
+    if (ink < 500) return;                                          /* not Shantae's title: the name instead */
+    logoW = xe - x0 + 1; logoH = ye - y0 + 1; logoInk = ink;
+    for (int y = y0; y <= ye; y++) for (int x = x0; x <= xe; x++) {
+        int k = y * LOGO_BW + x, o = (y - y0) * logoW + x - x0, c = rgb[k];
+        logoA[o] = !seen[k];
+        logoPx[o] = (uint16_t)((c & 31) << 11 | ((c >> 5) & 31) << 6 | (((c >> 5) & 31) >> 4) << 5 | ((c >> 10) & 31));
+    }
+}
+
+/* ------------------------------------------------------------------ the gear pieces (0.28, link.js gearPic): the shop card
+ * shows each as Shantae's figure wears it, cut to its pixels; of the boots, one (the bigger, 8-connected) */
+static uint16_t gearPx[4][FIG_W * FIG_H];
+static uint8_t gearA[4][FIG_W * FIG_H];
+static int gearW[4], gearH[4], gearTried;
+static void buildGear(void) {
+    static int part[FIG_W * FIG_H];
+    static uint16_t q[FIG_W * FIG_H];
+    if (gearTried || !haveFig) return;
+    gearTried = 1;
+    for (int g = 0; g < 4; g++) {                                   /* BOOT SASH CUFF TIARA, as St.gear */
+        const uint16_t *L = figL[FIG_BOOT + g];
+        int n = 0, best = 0, bestN = 0;
+        memset(part, 0, sizeof part);
+        for (int i = 0; i < FIG_W * FIG_H; i++) if (L[i] != FIG_KEY && !part[i]) {
+            int nq = 0, k; q[nq++] = (uint16_t)i; part[i] = ++n;
+            for (k = 0; k < nq; k++) {
+                int x = q[k] % FIG_W, y = q[k] / FIG_W;
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                    int u = x + dx, v = y + dy, j = v * FIG_W + u;
+                    if (u >= 0 && v >= 0 && u < FIG_W && v < FIG_H && L[j] != FIG_KEY && !part[j]) { part[j] = n; q[nq++] = (uint16_t)j; }
+                }
+            }
+            if (nq > bestN) { bestN = nq; best = n; }
+        }
+        int x0 = FIG_W, y0 = FIG_H, x1 = -1, y1 = -1;
+        for (int i = 0; i < FIG_W * FIG_H; i++) if (part[i] && (g || part[i] == best)) {
+            int x = i % FIG_W, y = i / FIG_W;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+        if (x1 < 0) continue;
+        gearW[g] = x1 - x0 + 1; gearH[g] = y1 - y0 + 1;
+        for (int y = 0; y < gearH[g]; y++) for (int x = 0; x < gearW[g]; x++) {
+            int i = (y0 + y) * FIG_W + x0 + x, o = y * gearW[g] + x;
+            gearPx[g][o] = L[i]; gearA[g][o] = L[i] != FIG_KEY && (g || part[i] == best);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ top-screen borders (BezelTheme.java + GameView HUD)
  * The game sits at 1.5x (240x216) in the middle of the 400x240 top screen. The borders are the most common textured 2x2
  * background tile on screen right now (above the status bar), tiled and darkened, so they follow the area and day and
@@ -603,7 +808,8 @@ static struct {
     uint8_t frameskip;                                          /* 0.12: FRAME SKIP */
     uint8_t narrow;                                             /* 0.15: WIDE VIEW off. Named so: older files hold 0 here, and it's on by default */
     uint8_t nocpad;                                             /* 0.19: CIRCLE PAD off (it moves like the D-pad by default); in the struct's padding, so the file stays 68 bytes */
-} prefs = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, 0, 0, 0 };
+    uint8_t tour;                                               /* 0.28: the app tour seen to the end or skipped (the padding too: older files hold 0) */
+} prefs = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, 0, 0, 0, 0 };
 static int prefsDirty;
 static struct { int ok, frames, gems, hearts, night; uint8_t items[12]; } pv;
 static void trackStats(const LinkIn *in) {
@@ -640,6 +846,7 @@ void link_prefs_load(const uint8_t *buf, size_t n) {
     if (prefs.frameskip > 1) prefs.frameskip = 0;
     if (prefs.narrow > 1) prefs.narrow = 0;
     if (prefs.nocpad > 1) prefs.nocpad = 0;
+    if (prefs.tour > 1) prefs.tour = 0;
 }
 /* the buttons: defaults A, B, START, SELECT and R for fast-forward */
 static const uint8_t KEY_DEF[ACT_N] = { KEY3_A, KEY3_B, KEY3_START, KEY3_SELECT, KEY3_R };
@@ -748,9 +955,11 @@ static void updateMonsters(const LinkIn *in) {
 }
 
 static long workN;
+static void linkPoll(const LinkIn *in);
 void link_work(const LinkIn *in) {
     if (++workN % 10 == 0) trackStats(in);
     if (workN % 12 == 0) updateMonsters(in);
+    if (workN % 6 == 0) linkPoll(in);                           /* 0.28: shop, quiet, tour; 10 a second, as the page's tick */
     map_work(in);
 }
 
@@ -759,8 +968,25 @@ enum { P_SHANTAE, P_MAP, P_PROGRESS };
 static int page;
 static int lastSel, tick;
 #define SIG_BOSS 4                                              /* bosses in lastSig: 64 + 5 bytes each, then page, dance pop-up, fps */
-static uint8_t lastSig[64 + SIG_BOSS * 5 + 4];
+#define SIG_END (64 + SIG_BOSS * 5)                             /* then page, dance pop-up, fps (2), view, FF, tour step, tour shown */
+static uint8_t lastSig[SIG_END + 8];
 static int bossPanelOn;                                         /* a boss fight on the MAP page: the panel, not the map */
+/* 0.28: what the Link screen shows in place of the page (link_draw), and the tour's card over it */
+enum { VW_PAGE, VW_QUIET, VW_SHOP, VW_CARD };
+static int view, tourShown;
+/* 0.28 (Dual Playbook 05 "Should be standard" 7): FF, on until tapped again; its button held (LinkIn.ff) lights it too */
+static int ffLatch;
+int link_ff(int mode) {
+    if (mode == 0 || mode == 1) ffLatch = mode;
+    else if (mode == 2) ffLatch = !ffLatch;
+    if (mode >= 0) memset(lastSig, 0xFF, sizeof lastSig);
+    return ffLatch;
+}
+/* 0.28, the tour (link.js mark()): where the parts it frames were drawn on the page just drawn */
+enum { TB_TABS, TB_ITEMS, TB_ZOOM, TB_SIDE, TB_TIMER, TB_VIEWS, TB_NOTE, TB_FF, TB_GEAR, TB_N };
+static int tbox[TB_N][4];
+static uint8_t thas[TB_N];
+static void mark(int k, int x, int y, int w, int h) { tbox[k][0] = x; tbox[k][1] = y; tbox[k][2] = w; tbox[k][3] = h; thas[k] = 1; }
 /* 0.26: a short line in the title bar instead of the place, ~2 s (link_draw runs ~6 times a second): LOADED SLOT n after
    the menu's load, and the quick save and load's (L+X / L+Y) */
 static char noteTxt[32]; static int noteT;
@@ -769,7 +995,7 @@ void link_note(const char *s) { snprintf(noteTxt, sizeof noteTxt, "%s", s); note
 static int mcard, signScroll;
 void link_drag(int dx, int dy, const LinkIn *in) {
     (void)in;
-    if (page != P_MAP || bossPanelOn) return;
+    if (view != VW_PAGE || tourShown || page != P_MAP || bossPanelOn) return;   /* 0.28: not on the quiet screen, a shop or the tour */
     if (mcard == 5) signScroll -= dy;                           /* C_SIGNS: the signpost list scrolls */
     else map_pan(dx, dy);
 }
@@ -810,6 +1036,7 @@ static void pageShantae(const St *s) {
         drawFigLayer(FIG_TOP, FIG_X, FIG_Y, 256);
     }
     /* right of her: the 12 items (tap to equip) */
+    mark(TB_ITEMS, ITEM_X, FIG_Y, 6 * ITEM_CW - 2, 2 * ITEM_CH - 2);
     for (int i = 0; i < 12; i++) {
         int x = ITEM_X + (i % 6) * ITEM_CW, y = FIG_Y + (i / 6) * ITEM_CH, n = s->items[i], on = i == s->equipped && n > 0;
         if (on) {
@@ -1022,6 +1249,7 @@ static void tapMonsters(int x, int y) {
 static const uint8_t PROG_TAB[4] = { V_ITEMS, V_MONSTERS, V_STORY, V_STATS };
 static void pageProgress(const St *s, const LinkIn *in) {
     static const char *V[4] = { "ITEMS", "MONSTERS", "STORY", "STATS" };
+    mark(TB_VIEWS, 6, 23, 3 * 77 + 75, 13);
     for (int i = 0; i < 4; i++) {
         int on = prefs.progView == PROG_TAB[i], x = 6 + i * 77;
         rect(x, 23, 75, 13, on ? SEL : PANEL);
@@ -1100,12 +1328,28 @@ static void tapDancePop(int x, int y, const St *s) {
     else dp.on = 0;
 }
 static const char *NOTE_PX[8] = { "....####", "....#..#", "....#..#", "....#..#", "..###.##", ".####.##", ".####...", "..##...." };
-#define NOTE_X 284
+/* the tab bar (0.28): SHANTAE, MAP and PROGRESS 80 wide, then the note, then FF in the corner (0.1-0.27: 92 wide tabs
+   and the note in the corner) */
+#define TAB_Y 222
+#define TAB_W 82                                                /* a tab and its gap */
+#define NOTE_X 246
 #define NOTE_W 36
+#define FF_X 284
+#define FF_W 36
 static void noteButton(void) {
-    rect(NOTE_X, 222, NOTE_W, 18, dp.on ? SEL : PANEL);
-    if (dp.on) { rect(NOTE_X, 222, NOTE_W, 1, GOLD); rect(NOTE_X, 239, NOTE_W, 1, GOLD); rect(NOTE_X, 222, 1, 18, GOLD); rect(NOTE_X + NOTE_W - 1, 222, 1, 18, GOLD); }
+    rect(NOTE_X, TAB_Y, NOTE_W, 18, dp.on ? SEL : PANEL);
+    if (dp.on) { rect(NOTE_X, TAB_Y, NOTE_W, 1, GOLD); rect(NOTE_X, 239, NOTE_W, 1, GOLD); rect(NOTE_X, TAB_Y, 1, 18, GOLD); rect(NOTE_X + NOTE_W - 1, TAB_Y, 1, 18, GOLD); }
     for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) if (NOTE_PX[j][i] == '#') rect(NOTE_X + 14 + i, 227 + j, 1, 1, dp.on ? GOLD : LGREY);
+    mark(TB_NOTE, NOTE_X, TAB_Y, NOTE_W, 18);
+}
+/* FF (link.js ffButton): lit (the tab colour, a gold line and arrows) while on or while its button is held */
+static const char *FF_PX[7] = { "#...#...", "##..##..", "###.###.", "########", "###.###.", "##..##..", "#...#..." };
+static void ffButton(int on) {
+    rect565(FF_X + 1, TAB_Y, FF_W - 2, LINK_H - TAB_Y, on ? COL[SEL] : RGB(26, 12, 36));
+    rect(FF_X + 1, TAB_Y, FF_W - 2, 1, on ? GOLD : DRED);
+    int gx = FF_X + (FF_W - 8) / 2, gy = TAB_Y + (LINK_H - TAB_Y - 7) / 2;
+    for (int j = 0; j < 7; j++) for (int i = 0; i < 8; i++) if (FF_PX[j][i] == '#') rect(gx + i, gy + j, 1, 1, on ? GOLD : LGREY);
+    mark(TB_FF, FF_X, TAB_Y, FF_W, LINK_H - TAB_Y);
 }
 
 /* the gear in the top right corner (opens the menu), drawn here */
@@ -1121,11 +1365,14 @@ static void gear(int x, int y, int c) {
 /* ------------------------------------------------------------------ ending card (link.js endingCard)
  * While the credits roll (and on THE END after them) node 0 or 1 runs the credits code: bank $1C, PC $7040 and up
  * (SHANTAE-RAM.md, "Defeat and ending"). The card shows the date and time, play time and collection, and a box to sign
- * with the stylus. SAVE hands the signed card to the frontend (link_hall_take), which appends it to a file. */
+ * with the stylus. SAVE hands the signed card to the frontend (link_hall_take), which appends it to a file.
+ * 0.28 (Dual Playbook 05 "End report", Android 0.65): the date and time beside the signature field, on its row, so the field
+ * takes the date line's room (0.9-0.27: the date over the rows and the field the card's width, 304 x 94; now 216 x 109) */
 #define SIG_X 8
-#define SIG_Y 112
-#define SIG_W 304
-#define SIG_H 94
+#define SIG_Y 97
+#define SIG_W 216
+#define SIG_H 109
+#define DATE_X (SIG_X + SIG_W + 8)                              /* the date's column: 10 letters, the clock at 2x under it */
 static struct { int on, saved, pc, penX, penY, monsters; long frames; int32_t deaths; char date[12], clock[8]; Row rows[6]; } card;
 static uint8_t sigPx[SIG_W * SIG_H], hallBuf[64 + SIG_W * SIG_H / 8];
 static size_t hallLen;
@@ -1147,10 +1394,8 @@ static void cardStart(const St *s) {
     prefsDirty = 1;
 }
 static void endingCard(void) {
-    char b[40];
     text("QUEST COMPLETE", 6, 6, GOLD); gear(GEAR_X, GEAR_Y, LGREY);
     rect(0, 18, LINK_W, 1, SEL);
-    snprintf(b, sizeof b, "%s  %s", card.date, card.clock); textC(b, 160, 25, WHITE);
     struct { const char *l; char v[16]; int c; } R[10];
     int n = 0;
     R[n].l = "PLAY TIME"; hms(R[n].v, 16, card.frames); R[n++].c = WHITE;
@@ -1162,12 +1407,17 @@ static void endingCard(void) {
     R[n].l = "TIMES DOWN"; snprintf(R[n].v, 16, "%ld", (long)card.deaths); R[n++].c = WHITE;
     for (int i = 0; i < n; i++) {
         int col = i / 5, row = i % 5, x0 = 8 + col * 156;
-        text(R[i].l, x0, 40 + row * 11, LGREY); textR(R[i].v, x0 + 148, 40 + row * 11, R[i].c);
+        text(R[i].l, x0, 25 + row * 11, LGREY); textR(R[i].v, x0 + 148, 25 + row * 11, R[i].c);
     }
-    text(card.saved ? "SIGNED AND SAVED" : "SIGN YOUR NAME", SIG_X, 100, card.saved ? GREEN : INK);
+    text(card.saved ? "SIGNED AND SAVED" : "SIGN YOUR NAME", SIG_X, SIG_Y - 12, card.saved ? GREEN : INK);
     rect(SIG_X - 1, SIG_Y - 1, SIG_W + 2, SIG_H + 2, PANEL); rect(SIG_X, SIG_Y, SIG_W, SIG_H, BG);
     rect(SIG_X + 8, SIG_Y + SIG_H - 9, SIG_W - 16, 1, SEL);                /* the signing line */
     for (int j = 0; j < SIG_H; j++) for (int i = 0; i < SIG_W; i++) if (sigPx[j * SIG_W + i]) F[(SIG_Y + j) * LINK_W + SIG_X + i] = COL[WHITE];
+    {   /* 0.28: the date over the time (2x), beside the field in the middle of its height (link.js endingCard, beside) */
+        int mid = SIG_Y + SIG_H / 2;
+        text(card.date, DATE_X, mid - 14, WHITE);
+        textC2(card.clock, DATE_X + 40, mid - 2, GOLD);
+    }
     if (!card.saved) {
         rect(204, 212, 48, 18, PANEL); textC("CLEAR", 228, 217, LGREY);
         rect(258, 212, 54, 18, SEL); textC("SAVE", 285, 217, WHITE);
@@ -1379,6 +1629,7 @@ static void mapCards(const LinkIn *in, const St *s) {
         side[nside].x = 1; side[nside].y = y; side[nside].w = 34; side[nside].h = h; side[nside++].key = bs[i].key;
         y += h + 3;
     }
+    if (nside) mark(TB_SIDE, 1, 23, 34, side[nside - 1].y + side[nside - 1].h - 23);   /* 0.28: the tour frames them all */
     /* the open card */
     cardW = 0;
     if (!mcard) return;
@@ -1491,14 +1742,412 @@ static void mapCards(const LinkIn *in, const St *s) {
     }
 }
 
+/* ------------------------------------------------------------------ 0.28: the shop card (link.js SHOP, Dual 0.66)
+ * While a shop's list is up on the game screen, the Link screen shows the entry the game's cursor is on, in place of the
+ * quiet screen: its icon (the inventory's from the ROM; a gear piece cut from Shantae's figure), its name, the price, how
+ * many she has, and what the game doesn't warn about (a purchase that won't fit: counts stop at 99; gear she has: sold
+ * again), how many more gems it needs, then the game's own description, whole, from the ROM; the shop's entries run along
+ * the bottom, the cursor's framed in gold, those not worth buying now faint. SHANTAE-RAM.md "Shops": the list is the script
+ * 1A:6C91-735F in the shopkeeper's node (slot 9 in Scuttle Town, else 7); Thanks! and too few gems are the game's text code
+ * (bank $01) in that node, and so is Exit's "Come again!", with the list gone; $CC8F-$CC91 the table (far pointer, bank
+ * $1F), $CC92 its entries, $CC96 the cursor's. An entry, 20 bytes: [stock flag][name and price, 9 letters][how many]
+ * [price][the count's address][far pointer to the description]. */
+#define SHOP_MAX 16
+typedef struct { char name[12]; int qty, price, dest; char text[164]; } ShopEntry;
+typedef struct { int ptr, n, town; ShopEntry e[SHOP_MAX]; } ShopTable;
+static const uint16_t SHOP_TABLES[5] = { 0x47FF, 0x488C, 0x4969, 0x4A32, 0x4AFB };   /* $C000 1-5, TOWN[]'s order */
+static const char *const SHOP_ITEM[12] = { "SMALL VIAL", "MEDIUM VIAL", "LARGE VIAL", "FLOAT MUFFIN", "VANISH CREAM", "EXIT CANDY",
+    "TWIN MINTS", "GREEDY JAR", "STORM PUFF", "FLASH BOLT", "PIKE BALL", "FIREBALL" };
+static const char *const SHOP_GEAR[4] = { "BOOT", "SASH", "CUFF", "TIARA" };   /* St.gear's order */
+static ShopTable shopT[8]; static int nShopT;
+static int shopOn, shopSlot = -1, shopCur;
+static const ShopTable *shopTab;
+static const ShopTable *shopTable(const LinkIn *in, int ptr) {   /* the table whose first entry is at 1F:ptr, from the ROM */
+    for (int i = 0; i < nShopT; i++) if (shopT[i].ptr == ptr) return shopT[i].n ? &shopT[i] : NULL;
+    ShopTable *t = &shopT[nShopT < 8 ? nShopT++ : 7];
+    memset(t, 0, sizeof *t); t->ptr = ptr; t->town = -1;
+    if (ptr < 0x4001 || ptr >= 0x8000 || !in->rom) return NULL;
+    const uint8_t *R = in->rom; const size_t L = in->romLen, base = (size_t)0x1F * 0x4000 + (size_t)ptr - 0x4001;
+    int n = base < L ? R[base] : 0;
+    if (n < 1 || n > SHOP_MAX || base + 1 + 20 * (size_t)n > L) return NULL;
+    for (int i = 0; i < n; i++) {
+        const size_t e = base + 1 + 20 * (size_t)i; ShopEntry *E = &t->e[i]; int k = 0;
+        #define EW(o) (R[e + (o)] | R[e + (o) + 1] << 8)
+        for (int j = 2; j < 11 && R[e + j] != ' '; j++) { int c = R[e + j]; if (c >= 'a' && c <= 'z') c -= 32; E->name[k++] = c >= 32 && c < 127 ? (char)c : '?'; }
+        E->name[k] = 0;
+        E->qty = EW(11); E->price = EW(13); E->dest = EW(15);
+        const int at = EW(17), tb = R[e + 19];
+        #undef EW
+        if (at >= 0x4000 && at < 0x7FFF) {                      /* the description: a pointer to the text, then the text, $FF */
+            const size_t ho = (size_t)tb * 0x4000 + (size_t)at - 0x4000;
+            const int ta = ho + 2 <= L ? (R[ho] | R[ho + 1] << 8) : 0;
+            if (ta >= 0x4000 && ta < 0x8000) {
+                const size_t to = (size_t)tb * 0x4000 + (size_t)ta - 0x4000; int m = 0;
+                for (size_t j = 0; j < 160 && to + j < L && R[to + j] != 0xFF; j++) {
+                    int c = R[to + j]; if (c < 32 || c >= 127) c = ' ';
+                    if (c == ' ' && (m == 0 || E->text[m - 1] == ' ')) continue;   /* whitespace runs as one space, trimmed */
+                    E->text[m++] = (char)c;
+                }
+                while (m && E->text[m - 1] == ' ') m--;
+                E->text[m] = 0;
+            }
+        }
+    }
+    t->n = n;
+    for (int k = 0; k < 5; k++) if (SHOP_TABLES[k] == ptr) t->town = k;
+    return t;
+}
+static void shopTick(const LinkIn *in, const St *s) {            /* 10 a second (link.js shopTick) */
+    if (s->state != 5 || !in->wram || !in->rom) { shopOn = 0; shopSlot = -1; return; }
+    int slot = -1, kept = 0;
+    for (int i = 0; i < 32 && slot < 0; i++) {
+        const int pc = nodeW(in, i, 2);
+        if (nodeB(in, i, 0) != 0xFF && nodeB(in, i, 4) == 0x1A && pc >= 0x6C91 && pc < 0x7360) slot = i;
+    }
+    if (slot < 0 && shopSlot >= 0 && nodeB(in, shopSlot, 0) != 0xFF && nodeB(in, shopSlot, 4) == 0x01) { slot = shopSlot; kept = 1; }
+    shopSlot = slot; shopOn = 0;
+    if (slot < 0 || rd(in, 0xCC91) != 0x1F) return;
+    const ShopTable *t = shopTable(in, rd16(in, 0xCC8F));
+    const int cur = rd(in, 0xCC96);
+    if (t && rd(in, 0xCC92) == t->n && cur < t->n && !(kept && !t->e[cur].dest)) { shopOn = 1; shopTab = t; shopCur = cur; }   /* Exit: Come again! */
+}
+/* an entry as it stands for her (link.js shopEntry) */
+typedef struct { const char *name; int item, gear, exit, haveBad, bad; char have[24], warn[28]; } ShopLook;
+static void shopLook(const ShopEntry *e, const St *s, ShopLook *o) {
+    const int ii = e->dest >= 0xCA70 && e->dest < 0xCA7C ? e->dest - 0xCA70 : -1;
+    const int gi = e->dest == 0xCABC ? 0 : e->dest == 0xCABB ? 1 : e->dest == 0xCABA ? 2 : e->dest == 0xCABD ? 3 : -1;
+    char fitMsg[28] = "";
+    memset(o, 0, sizeof *o); o->name = e->name; o->item = o->gear = -1; o->exit = !e->dest;
+    if (ii >= 0) {
+        const int n = s->items[ii];
+        o->name = SHOP_ITEM[ii]; o->item = ii; snprintf(o->have, sizeof o->have, "YOU HAVE %d", n);
+        if (n >= 99) snprintf(fitMsg, sizeof fitMsg, "NO MORE WILL FIT");            /* the game still takes the gems */
+        else if (n + e->qty > 99) snprintf(fitMsg, sizeof fitMsg, "ONLY %d MORE WILL FIT", 99 - n);
+    } else if (gi >= 0) {
+        o->name = SHOP_GEAR[gi]; o->gear = gi; o->haveBad = !!s->gear[gi];
+        snprintf(o->have, sizeof o->have, "%s", o->haveBad ? "YOU HAVE IT ALREADY" : "YOU DON'T HAVE IT");   /* OUT, and sold again */
+    } else if (o->exit) o->name = "EXIT";
+    if (!o->exit && s->gems < e->price) { const int k = e->price - s->gems; snprintf(o->warn, sizeof o->warn, "NEED %d MORE GEM%s", k, k > 1 ? "S" : ""); }
+    else snprintf(o->warn, sizeof o->warn, "%s", fitMsg);
+    o->bad = !o->exit && (o->warn[0] || o->haveBad);
+}
+static void shopPic(const ShopLook *o, int x, int y, int box, int s, int a) {   /* its icon, as link.js drawFit */
+    if (o->item >= 0 && iconHave[o->item]) blitFit(iconPx[o->item], iconA[o->item], 16, 16, x, y, box, s, a);
+    else if (o->gear >= 0) { buildGear(); if (gearW[o->gear]) blitFit(gearPx[o->gear], gearA[o->gear], gearW[o->gear], gearH[o->gear], x, y, box, s, a); }
+}
+static void box1(int x, int y, int w, int h, int c) { rect(x, y, w, 1, c); rect(x, y + h - 1, w, 1, c); rect(x, y, 1, h, c); rect(x + w - 1, y, 1, h, c); }
+/* the card: the page's panel (4, 4, W - 8, tab bar - 8) as the 3DS draws its frames (the title on the edge), inner box
+   12, 16, 296 x 194: the icon at 3x in a 52 px box, the name at 2x, 37 letters a line of description, 14 entries a row */
+#define SHOP_FX 4
+#define SHOP_FY 8
+#define SHOP_FW 312
+#define SHOP_FH 210
+static struct { int shown, lines, strip, n, slots[SHOP_MAX][4]; } shopSaw;   /* for link_info */
+static void ffButton(int on);
+static void drawShop(const St *s, int lit) {
+    const ShopTable *t = shopTab; const ShopEntry *e = &t->e[shopCur]; ShopLook o; shopLook(e, s, &o);
+    char title[40], gem[8], b[48];
+    rect(0, 0, LINK_W, LINK_H, BG);
+    snprintf(gem, sizeof gem, "%d", s->gems < 999 ? s->gems : 999);
+    if (t->town >= 0) snprintf(title, sizeof title, "%s SHOP", TOWN[t->town].name); else snprintf(title, sizeof title, "SHOP");
+    if ((int)(strlen(title) + 3 + strlen(gem)) > (LINK_W - 8) / 8 - 3) snprintf(title, sizeof title, "SHOP");
+    frame(SHOP_FX, SHOP_FY, SHOP_FW, SHOP_FH, NULL);
+    {   /* the title on the frame's edge, and the gems after it (the page's panel extra: the icon 8 on, the count 24 on) */
+        const int tl = (int)strlen(title), tx = SHOP_FX + 12 + tl * 8;
+        rect(SHOP_FX + 8, SHOP_FY - 4, tl * 8 + 24 + 8 * (int)strlen(gem) + 8, 9, BG);
+        text(title, SHOP_FX + 12, SHOP_FY - 4, GOLD);
+        glyph2(0x0B, tx + 8, SHOP_FY - 4, GEM, RGB(0x38, 0x78, 0xA8));
+        text(gem, tx + 24, SHOP_FY - 4, WHITE);
+    }
+    const int px = SHOP_FX + 8, py = SHOP_FY + 8, pw = SHOP_FW - 16, ph = SHOP_FH - 16;
+    const int sc = ph >= 150 && pw >= 200 ? 3 : 2, bx = 16 * sc + 4;
+    int x = px, y = py;
+    rect(x, y, bx, bx, DPURPLE); box1(x, y, bx, bx, o.bad ? RED : LGREY);
+    if (o.exit) arrowR8(x + 2 + 4 * sc, y + 2 + 4 * sc, sc, GOLD);
+    else shopPic(&o, x + 2, y + 2, 16 * sc, sc, 256);
+    /* beside it: the name at 2x on a line (or two), else at 1x; the price, how many she has, what's wrong */
+    const int tx = x + bx + 8, mc = (px + pw - tx) / 8;
+    int ny = y + 2, ns = 1, nn = 1;
+    char nl[2][WRAP_W];
+    fitText(nl[0], sizeof nl[0], o.name, mc);
+    const int L = (int)strlen(o.name);
+    if (L * 2 <= mc) { snprintf(nl[0], sizeof nl[0], "%s", o.name); ns = 2; }
+    else for (int k = L - 1; k > 0 && ns == 1; k--) if (o.name[k] == ' ' && k * 2 <= mc && (L - k - 1) * 2 <= mc) {
+        snprintf(nl[0], sizeof nl[0], "%.*s", k, o.name); snprintf(nl[1], sizeof nl[1], "%s", o.name + k + 1); ns = 2; nn = 2;
+    }
+    for (int i = 0; i < nn; i++) { textK(nl[i], tx, ny, GOLD, ns, 256); ny += ns == 2 ? 18 : 10; }
+    ny += ns == 2 ? 4 : 2;
+    if (!o.exit) {
+        char pre[16] = "";
+        if (e->qty > 1) snprintf(pre, sizeof pre, "%d FOR ", e->qty);
+        if (pre[0]) text(pre, tx, ny, WHITE);
+        const int gx = tx + (int)strlen(pre) * 8;
+        glyph2(0x0B, gx, ny, GEM, RGB(0x38, 0x78, 0xA8));
+        snprintf(b, sizeof b, "%d", e->price); text(b, gx + 10, ny, WHITE); ny += 11;
+        fitText(b, sizeof b, o.have, mc); text(b, tx, ny, o.haveBad ? RED : LGREY); ny += 11;
+        if (o.warn[0]) { fitText(b, sizeof b, o.warn, mc); text(b, tx, ny, RED); ny += 11; }
+    }
+    y = (y + bx > ny - 3 ? y + bx : ny - 3) + 8;
+    /* the game's own words, then the shop's entries along the bottom (when there's room for both) */
+    static char lines[12][WRAP_W];
+    const int nl2 = wrapText(e->text, pw / 8, lines, 12), per = (pw + 2) / 20 < 1 ? 1 : (pw + 2) / 20;
+    const int rows = (t->n + per - 1) / per, sh = rows * 20 - 2;
+    const int strip = rows <= 2 && y + nl2 * 10 + 6 + sh <= py + ph, bottom = strip ? py + ph - sh - 6 : py + ph;
+    int shown = 0;
+    for (int i = 0; i < nl2; i++) if (y + 8 <= bottom) { textK(lines[i], px, y, WHITE, 1, 256); y += 10; shown++; }
+    shopSaw.shown = shown; shopSaw.lines = nl2; shopSaw.strip = strip; shopSaw.n = 0;
+    if (strip) {
+        const int sy = py + ph - sh, sx0 = px + (pw - ((per < t->n ? per : t->n) * 20 - 2)) / 2;
+        for (int k = 0; k < t->n; k++) {
+            const int sx = sx0 + (k % per) * 20, yy = sy + (k / per) * 20, on = k == shopCur;
+            ShopLook eo; shopLook(&t->e[k], s, &eo);
+            rect(sx, yy, 18, 18, on ? SEL : DPURPLE); box1(sx, yy, 18, 18, on ? GOLD : LINE2);
+            if (eo.exit) arrowR8(sx + 5, yy + 5, 1, GOLD);
+            else shopPic(&eo, sx + 1, yy + 1, 16, 1, eo.bad && !on ? 90 : 256);   /* not worth buying now: faint (35%) */
+            shopSaw.slots[k][0] = sx; shopSaw.slots[k][1] = yy; shopSaw.slots[k][2] = on; shopSaw.slots[k][3] = eo.bad; shopSaw.n = k + 1;
+        }
+    }
+    ffButton(lit);
+}
+
+/* ------------------------------------------------------------------ 0.28: the quiet screen (link.js quietTick, drawQuiet;
+ * Dual 0.65, Dual Playbook 05) Nothing of the page while the game shows its own screens: the title, file select, the intro
+ * ($C39D 1), a scene ($CB70), an area change, fade or respawn ($C3D5 1 in play; 2 is the Tinkertank's fight, played) and
+ * talk ($C39D 5 off a town's street, where 5 is walking too). Two polls start it, three end it; the end card at once. The
+ * game's logo from the ROM at half opacity, centred, on the night sky; FF in its corner. There's no gear here, so on the 3DS
+ * a tap anywhere but FF opens the menu (Android has its own way to the pause menu). */
+static int quietOn, quietRun, quietOff, qTick;
+static struct { int x, y, w, h, s; } qBox;
+static int quietHeld(const LinkIn *in, const St *s) {
+    if (s->state == 1) return 1;
+    const int cut = rd(in, 0xCB70) != 0, scr = rd(in, 0xC3D5) == 1;
+    if (s->state == 2) return cut || scr;
+    if (s->state == 5) {                                        /* map.js onStreet: Shantae's room a town's street now */
+        const int tb = rd(in, 0xC9FA);
+        return cut || scr || !tb || worldRoom(tb, rd(in, 0xC9F9), rd16(in, 0xC9E9), rd16(in, 0xC9EC)).kind != RK_TOWN;
+    }
+    return cut;
+}
+static void quietTick(const LinkIn *in, const St *s, int cr) {
+    if (!cr && s->state != 2 && s->state != 5 && !s->maxHearts) { quietOn = 1; quietRun = quietOff = 0; return; }
+    if (!cr && quietHeld(in, s)) { quietOff = 0; if (++quietRun >= 2) quietOn = 1; return; }
+    quietRun = 0;
+    if (quietOn && (++quietOff >= 3 || cr)) quietOn = 0;          /* the end card shows at once */
+    if (!quietOn) quietOff = 0;
+}
+static void drawQuiet(int lit) {
+    rect(0, 0, LINK_W, LINK_H, BG);
+    const int lw = logoInk ? logoW : 56, lh = logoInk ? logoH : 8, barH = LINK_H - TAB_Y;   /* no logo: the name, 7 letters */
+    int s = (LINK_W - 16) / lw, s2 = (LINK_H - 2 * barH - 16) / lh;
+    if (s2 < s) s = s2;
+    if (s > 3) s = 3;
+    if (s < 1) s = 1;
+    const int x = (LINK_W - lw * s + 1) / 2, y = (LINK_H - lh * s + 1) / 2;
+    for (int i = 0; i < 24; i++) {                              /* the night sky's stars, off the logo */
+        const int sx = (i * 97 + 31) % LINK_W, sy = (i * 53 + 17) % LINK_H;
+        if (sx >= x - 3 && sx < x + lw * s + 3 && sy >= y - 3 && sy < y + lh * s + 3) continue;
+        if ((qTick / 4 + i * 7) % 24 < 16) rect(sx, sy, 1, 1, i % 3 == 0 ? GOLD : i % 3 == 1 ? PURPLE : WHITE);
+    }
+    if (logoInk) {
+        for (int j = 0; j < lh; j++) for (int i = 0; i < lw; i++) {
+            const int o = j * lw + i;
+            if (!logoA[o]) continue;
+            for (int v = 0; v < s; v++) for (int u = 0; u < s; u++) {
+                uint16_t *d = &F[(y + j * s + v) * FW + x + i * s + u];
+                *d = blend565(*d, logoPx[o], 128);
+            }
+        }
+    } else textK("Shantae", x, y, GOLD, s, 128);
+    qBox.x = x; qBox.y = y; qBox.w = lw * s; qBox.h = lh * s; qBox.s = s;
+    if (noteT > tick) textC(noteTxt, LINK_W / 2, 6, GREEN);      /* the 3DS's own: LOADED SLOT n, QUICK SAVED */
+    ffButton(lit);
+}
+
+/* ------------------------------------------------------------------ 0.28: the Link screen's app tour (link.js, Dual 0.62;
+ * Dual Playbook 14; the C side as Xenogears Dual 3DS 0.4-alpha's) A card with SKIP (BACK after the first) and NEXT (DONE on
+ * the last), and a gold frame round the part it talks about, the rest dimmed; the card in the bigger room above or below
+ * the frame, or beside it. It starts by itself once a game has been in play for 3 s with nothing else up, until it has
+ * been seen to the end or skipped (the settings file's tour byte); the menu's APP TOUR shows it again. A boss fight, the
+ * dance list, the quiet screen, a shop or the end card hide it until they're gone. Each step picks the page it is about;
+ * the parts the page draws say where they are (mark()), so a part that isn't there (a map still being read) leaves its
+ * card unframed in the middle. The player's page and map card come back at the end. While it shows, only its buttons
+ * answer a tap. */
+#define TOUR_BH 14
+enum { TS_TABS, TS_SHANTAE, TS_MAP, TS_BUTTONS, TS_TIME, TS_PROGRESS, TS_DANCES, TS_FF, TS_GEAR, TS_N };
+static const struct { const char *id, *title, *words; int page, mark; } TOUR[TS_N] = {
+    { "tabs", "THE LINK SCREEN", "This screen follows your game as you play. Tap these tabs to switch between Shantae's status, the map and your progress. The game keeps running during this tour.", P_MAP, TB_TABS },
+    { "shantae", "SHANTAE", "Tap one of Shantae's items to equip it, without opening the game's menu. Her hearts, gems, stones, gear and more are shown here too.", P_SHANTAE, TB_ITEMS },
+    { "map", "THE MAP", "This is a map of where you are. The white box shows where the game's camera is, and the blinking dot is Shantae. Tap the map to switch between X1, X2 and ALL (shown in its corner), and drag it to look around.", P_MAP, TB_ZOOM },
+    { "buttons", "MAP BUTTONS", "These buttons open cards about this place: where its exits lead, a town's doors, what is left to find and more. Tap a card to close it. The bottom one lists Sequin Land's signposts instead.", P_MAP, TB_SIDE },
+    { "time", "DUSK AND DAWN", "The title bar shows where you are and how long until dusk or dawn. Tap the time to see what night brings: enemies with double health, fireflies and the Zombie Caravan.", P_MAP, TB_TIMER },
+    { "progress", "PROGRESS", "ITEMS counts what you have collected. MONSTERS lists the game's enemies and lights up each one you meet. STORY shows how far the story has come, and a hint for the next step when you tap it. STATS shows your play time, gems and more.", P_PROGRESS, TB_VIEWS },
+    { "dances", "DANCES", "The music note opens your list of dances. Tap one you have learned and Shantae dances it for you. When you press Select to dance, the list opens by itself.", P_PROGRESS, TB_NOTE },
+    { "ff", "FAST-FORWARD", "Tap this to run the game three times as fast, with no sound. Tap it again to go back to normal speed. Holding %s does the same while you hold it.", P_PROGRESS, TB_FF },
+    { "gear", "THE MENU", "The gear pauses the game and opens the menu: SAVE STATES for your four slots, SETTINGS, APP TOUR to see this tour again, and QUIT. When this screen shows the game's logo or a shop, tap anywhere but FF to open it.", P_PROGRESS, TB_GEAR } };
+static int tourAt = -1, tourCalm, tourFrames = -1, tourNever, tourBackPage, tourBackCard;
+static const char *const KEY3_NAME[KEY3_N];
+static void tourWords(int i, char *b, size_t n) {              /* FF's words name the button that holds it (SETTINGS) */
+    const char *w = TOUR[i].words, *k = strstr(w, "%s");
+    if (!k) snprintf(b, n, "%s", w);
+    else snprintf(b, n, "%.*s%s%s", (int)(k - w), w, KEY3_NAME[link_key(ACT_FF)], k + 2);
+}
+static void tourStart(void) {
+    if (tourAt >= 0) return;
+    tourBackPage = page; tourBackCard = mcard;
+    mcard = C_NONE;                                             /* closed while the tour shows the map */
+    tourAt = 0; tourCalm = 0;
+    memset(lastSig, 0xFF, sizeof lastSig);
+}
+static void tourEnd(int seen) {
+    if (tourAt >= 0) { page = tourBackPage; if (tourBackCard && !mcard) mcard = tourBackCard; }   /* the player's page and card */
+    tourAt = -1;
+    if (seen) { prefs.tour = 1; prefsDirty = 1; }
+    memset(lastSig, 0xFF, sizeof lastSig);
+}
+static void tourStep(int d) { if (tourAt + d < 0 || tourAt + d >= TS_N) tourEnd(1); else tourAt += d; }
+/* 10 a second: the first tour starts once a game has been running for 3 s with nothing else up (its frame counter moving:
+   not paused), in play or a town's street (states 2 and 5) */
+static void tourTick(const St *s, int cr) {
+    const int moved = s->frames != tourFrames;
+    tourFrames = s->frames;
+    if (tourAt >= 0 || prefs.tour || tourNever) { tourCalm = 0; return; }
+    const int calm = moved && (s->state == 2 || s->state == 5) && !cr && !card.on && !nboss && !dp.on && !quietOn && !shopOn && !adBusy();
+    if (!calm) tourCalm = 0;
+    else if (++tourCalm > 30) tourStart();
+}
+int link_tour(int act) {
+    if (act == 0) tourEnd(1);
+    else if (act == 1) tourStart();
+    else if (act == 2) tourNever = 1;
+    return tourAt;
+}
+/* where the card goes (link.js tourPlace): the bigger room above or below the frame, at the screen's width (304), then the
+   other; then beside it, the wider side first; with no frame, the middle; else over it. In whole 8 px rows. */
+typedef struct { int x, y, w, h, nl; const char *at; } TourCard;
+static char tourLines[16][WRAP_W];
+static int tourFit(const char *s, int w, int x0, int y0, int x1, int y1, int cy2, int beside, TourCard *c) {
+    const int n = wrapText(s, (w - 20) / 8, tourLines, 16), h = (28 + TOUR_BH + 10 * n + 7) / 8 * 8;
+    if (w < 176 || w > x1 - x0 || h > y1 - y0) return 0;      /* 176: the longest title and n/N on one line */
+    int y = y0 + ((y1 - y0 - h) >> 1);
+    if (beside) {                                               /* centred on cy (cy2 = 2 cy), Math.round */
+        const int t2 = cy2 - h; y = t2 >= 0 ? (t2 + 1) / 2 : -((-t2) / 2);
+        if (y > y1 - h) y = y1 - h;
+        if (y < y0) y = y0;
+    }
+    c->x = x0 + ((x1 - x0 - w) >> 1); c->y = y; c->w = w; c->h = h; c->nl = n;
+    return 1;
+}
+static void tourPlace(const int *r, const char *s, TourCard *c) {
+    const int full = (LINK_W - 16 < 320 ? LINK_W - 16 : 320) / 8 * 8;
+    if (!r) { if (tourFit(s, full, 0, 2, LINK_W, LINK_H - 2, 0, 0, c)) { c->at = "middle"; return; } }
+    else {
+        int ro[2][2] = { { 2, r[1] - 4 }, { r[1] + r[3] + 4, LINK_H - 2 } }; const char *rn[2] = { "above", "below" };
+        int first = ro[1][1] - ro[1][0] > ro[0][1] - ro[0][0] ? 1 : 0;
+        for (int k = 0; k < 2; k++) { const int q = k ? !first : first; if (tourFit(s, full, 0, ro[q][0], LINK_W, ro[q][1], 0, 0, c)) { c->at = rn[q]; return; } }
+        int si[2][2] = { { 2, r[0] - 4 }, { r[0] + r[2] + 4, LINK_W - 2 } }; const char *sn[2] = { "left", "right" };
+        first = si[1][1] - si[1][0] > si[0][1] - si[0][0] ? 1 : 0;
+        for (int k = 0; k < 2; k++) {
+            const int q = k ? !first : first, room = si[q][1] - si[q][0], w = (room < 320 ? room : 320) / 8 * 8;
+            if (tourFit(s, w, si[q][0], 2, si[q][1], LINK_H - 2, 2 * r[1] + r[3], 1, c)) { c->at = sn[q]; return; }
+        }
+    }
+    const int n = wrapText(s, (full - 20) / 8, tourLines, 16), h = (28 + TOUR_BH + 10 * n + 7) / 8 * 8;
+    c->x = (LINK_W - full) >> 1; c->y = (LINK_H - h) >> 1; if (c->y < 0) c->y = 0; c->w = full; c->h = h; c->nl = n; c->at = "over";
+}
+static struct { int step, has, r[4], card[4], btn[2][4]; const char *at; } tourSaw;   /* the card on screen: taps, link_info */
+static void tourButton(const char *label, int x, int y, int w, int h, int main) {
+    rect(x, y, w, h, main ? SEL : DPURPLE); box1(x, y, w, h, main ? GOLD : DRED);
+    textC(label, x + w / 2, y + (h - 8) / 2, main ? WHITE : INK);
+}
+static void drawTour(void) {
+    const int i = tourAt < TS_N ? tourAt : TS_N - 1, last = i == TS_N - 1, has = thas[TOUR[i].mark];
+    int r[4] = { 0, 0, 0, 0 };
+    if (has) {                                                  /* the frame on the screen */
+        const int *b = tbox[TOUR[i].mark], rx = b[0] > 3 ? b[0] : 3, ry = b[1] > 3 ? b[1] : 3;
+        r[0] = rx; r[1] = ry; r[2] = (LINK_W - 3 < b[0] + b[2] ? LINK_W - 3 : b[0] + b[2]) - rx; r[3] = (LINK_H - 3 < b[1] + b[3] ? LINK_H - 3 : b[1] + b[3]) - ry;
+    }
+    for (int y = 0; y < LINK_H; y++) for (int x = 0; x < LINK_W; x++) {   /* everything but the framed part at 40% */
+        if (has && x >= r[0] - 3 && x < r[0] + r[2] + 3 && y >= r[1] - 3 && y < r[1] + r[3] + 3) continue;
+        F[y * FW + x] = blend565(F[y * FW + x], 0, 154);
+    }
+    if (has) {                                                  /* a 2 px gold frame, 1 px out from it */
+        const uint16_t g = RGB(255, 210, 60);
+        rect565(r[0] - 3, r[1] - 3, r[2] + 6, 2, g); rect565(r[0] - 3, r[1] + r[3] + 1, r[2] + 6, 2, g);
+        rect565(r[0] - 3, r[1] - 3, 2, r[3] + 6, g); rect565(r[0] + r[2] + 1, r[1] - 3, 2, r[3] + 6, g);
+    }
+    char words[320], b[16]; TourCard c;
+    tourWords(i, words, sizeof words);
+    tourPlace(has ? r : NULL, words, &c);
+    rect(c.x, c.y, c.w, c.h, PANEL); box1(c.x, c.y, c.w, c.h, GOLD);
+    text(TOUR[i].title, c.x + 10, c.y + 8, GOLD);
+    snprintf(b, sizeof b, "%d/%d", i + 1, TS_N); textR(b, c.x + c.w - 10, c.y + 8, LGREY);
+    for (int k = 0; k < c.nl; k++) textK(tourLines[k], c.x + 10, c.y + 20 + 10 * k, WHITE, 1, 256);
+    const int bw = (c.w - 18) >> 1, by = c.y + c.h - 7 - TOUR_BH;
+    tourButton(i ? "BACK" : "SKIP", c.x + 7, by, bw, TOUR_BH, 0);
+    tourButton(last ? "DONE" : "NEXT", c.x + c.w - 7 - bw, by, bw, TOUR_BH, 1);
+    tourSaw.step = i; tourSaw.has = has; memcpy(tourSaw.r, r, sizeof r); tourSaw.at = c.at;
+    tourSaw.card[0] = c.x; tourSaw.card[1] = c.y; tourSaw.card[2] = c.w; tourSaw.card[3] = c.h;
+    tourSaw.btn[0][0] = c.x + 7; tourSaw.btn[1][0] = c.x + c.w - 7 - bw;
+    for (int k = 0; k < 2; k++) { tourSaw.btn[k][1] = by; tourSaw.btn[k][2] = bw; tourSaw.btn[k][3] = TOUR_BH; }
+}
+static void tourTap(int x, int y) {                             /* only its buttons answer */
+    for (int k = 0; k < 2; k++) {
+        const int *b = tourSaw.btn[k];
+        if (x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]) { tourStep(k ? 1 : -1); break; }
+    }
+    memset(lastSig, 0xFF, sizeof lastSig);
+}
+
+/* 10 a second from link_work: what the Link screen shows in place of the page, and the tour's start */
+static void linkPoll(const LinkIn *in) {
+    St s; readSt(in, &s);
+    const int cr = inCredits(in, &s);
+    qTick++;
+    shopTick(in, &s);
+    quietTick(in, &s, cr);
+    readBoss(in, &s);
+    tourTick(&s, cr);
+}
+static size_t addf(char *b, size_t cap, size_t n, const char *fmt, ...) {
+    if (n >= cap) return n;
+    va_list ap; va_start(ap, fmt); int k = vsnprintf(b + n, cap - n, fmt, ap); va_end(ap);
+    return k < 0 ? n : n + (size_t)k >= cap ? cap - 1 : n + (size_t)k;
+}
+size_t link_info(char *b, size_t cap) {
+    static const char *const VN[4] = { "page", "quiet", "shop", "card" };
+    size_t n = 0;
+    if (!cap) return 0;
+    b[0] = 0;
+    n = addf(b, cap, n, "view=%s ff=%d page=%d tour=%d", VN[view], ffLatch, page, tourShown ? tourSaw.step : -1);
+    if (view == VW_QUIET) n = addf(b, cap, n, " logo=%d,%d,%d box=%d,%d,%d,%d s=%d", logoW, logoH, logoInk, qBox.x, qBox.y, qBox.w, qBox.h, qBox.s);
+    if (view == VW_SHOP && shopTab) {
+        n = addf(b, cap, n, " shop=%d,%d,%d slot=%d lines=%d/%d strip=%d slots=", shopTab->town, shopCur, shopTab->n, shopSlot, shopSaw.shown, shopSaw.lines, shopSaw.strip);
+        for (int k = 0; k < shopSaw.n; k++) n = addf(b, cap, n, "%s%d:%d:%d:%d", k ? ";" : "", shopSaw.slots[k][0], shopSaw.slots[k][1], shopSaw.slots[k][2], shopSaw.slots[k][3]);
+        buildGear();
+        n = addf(b, cap, n, " gear=%dx%d,%dx%d,%dx%d,%dx%d", gearW[0], gearH[0], gearW[1], gearH[1], gearW[2], gearH[2], gearW[3], gearH[3]);
+    }
+    if (tourShown) {
+        const int *r = tourSaw.r, *c = tourSaw.card;
+        n = addf(b, cap, n, " step=%s frame=%d,%d,%d,%d card=%d,%d,%d,%d at=%s btn=%d,%d,%d,%d;%d,%d,%d,%d", TOUR[tourSaw.step].id,
+                 tourSaw.has ? r[0] : -1, r[1], r[2], r[3], c[0], c[1], c[2], c[3], tourSaw.at,
+                 tourSaw.btn[0][0], tourSaw.btn[0][1], tourSaw.btn[0][2], tourSaw.btn[0][3], tourSaw.btn[1][0], tourSaw.btn[1][1], tourSaw.btn[1][2], tourSaw.btn[1][3]);
+    }
+    n = addf(b, cap, n, " seen=%d", prefs.tour);
+    return n;
+}
+
 int link_draw(uint16_t *fb, const LinkIn *in) {
     St s; readSt(in, &s);
     tick++;
     /* the credits: the ending card instead of the pages */
     int cr = inCredits(in, &s);
+    const int lit = ffLatch || in->ff;                          /* 0.28: FF lit while it's on or its button is held */
     if (cr && !card.on) cardStart(&s);
     if (!cr && card.on && (s.state == 2 || s.state == 5)) card.on = 0;   /* a new game or a state loaded */
-    if (card.on) { F = fb; FW = LINK_W; FH = LINK_H; rect(0, 0, LINK_W, LINK_H, BG); endingCard(); return 1; }
+    if (card.on) {                                              /* the card wins over the quiet screen, a shop and the tour */
+        F = fb; FW = LINK_W; FH = LINK_H; view = VW_CARD; tourShown = 0;
+        rect(0, 0, LINK_W, LINK_H, BG); endingCard(); return 1;
+    }
     /* Select in play starts a dance: show the list for about 5 s (the Dual app closes it when she moves; alpha: time) */
     int sel = (in->buttons >> 2) & 1;
     if (sel && !lastSel && s.state == 2) {
@@ -1511,54 +2160,75 @@ int link_draw(uint16_t *fb, const LinkIn *in) {
         int age = tick - dp.t, dx = s.x - dp.x, dy = s.y - dp.y;
         if (age > 120 || s.map != dp.map || (age > 4 && (dx > 3 || dx < -3 || dy > 3 || dy < -3))) dp.on = 0;
     }
+    /* 0.28: the quiet screen (the title and file select at once, as the poll) and the shop card in place of the page */
+    if (s.state != 2 && s.state != 5 && !s.maxHearts) { quietOn = 1; quietRun = quietOff = 0; }
+    const int vw = shopOn && shopTab && s.state == 5 ? VW_SHOP : quietOn ? VW_QUIET : VW_PAGE;
     uint8_t sig[sizeof lastSig]; memset(sig, 0, sizeof sig);
-    memcpy(sig, &s, 64 < sizeof s ? 64 : sizeof s);
     readBoss(in, &s);
-    bossPanelOn = page == P_MAP && nboss > 0;
-    for (int i = 0; i < nboss && i < SIG_BOSS; i++) {           /* id (by its name), hp and max: redraw when they change */
-        uint8_t *q = sig + 64 + i * 5;
-        q[0] = (uint8_t)(boss[i].name[0] + boss[i].name[1]); q[1] = boss[i].hp & 255; q[2] = boss[i].hp >> 8; q[3] = boss[i].max & 255; q[4] = 1;
+    /* the tour shows over the page in play with no boss fight or dance list up (link.js tourLive), on its step's page */
+    const int live = vw == VW_PAGE && tourAt >= 0 && (s.state == 2 || s.state == 5) && !nboss && !dp.on;
+    if (live) page = TOUR[tourAt].page;
+    bossPanelOn = vw == VW_PAGE && page == P_MAP && nboss > 0;
+    if (vw == VW_PAGE) {
+        memcpy(sig, &s, 64 < sizeof s ? 64 : sizeof s);
+        for (int i = 0; i < nboss && i < SIG_BOSS; i++) {       /* id (by its name), hp and max: redraw when they change */
+            uint8_t *q = sig + 64 + i * 5;
+            q[0] = (uint8_t)(boss[i].name[0] + boss[i].name[1]); q[1] = boss[i].hp & 255; q[2] = boss[i].hp >> 8; q[3] = boss[i].max & 255; q[4] = 1;
+        }
+        sig[SIG_END] = page; sig[SIG_END + 1] = dp.on | adBusy() << 1 | (noteT > tick) << 2; sig[SIG_END + 2] = in->fps; sig[SIG_END + 3] = in->fps >> 8;
+    } else if (vw == VW_QUIET) {
+        sig[0] = (uint8_t)(qTick / 4); sig[1] = noteT > tick;
+    } else {                                                    /* the shop: the entry, the gems, counts and gear */
+        sig[0] = (uint8_t)(shopTab->town + 1); sig[1] = (uint8_t)shopCur; sig[2] = (uint8_t)shopTab->n;
+        sig[3] = s.gems & 255; sig[4] = s.gems >> 8; memcpy(sig + 5, s.items, 12); memcpy(sig + 17, s.gear, 4); sig[21] = noteT > tick;
     }
-    sig[sizeof lastSig - 4] = page; sig[sizeof lastSig - 3] = dp.on | adBusy() << 1 | (noteT > tick) << 2; sig[sizeof lastSig - 2] = in->fps; sig[sizeof lastSig - 1] = in->fps >> 8;
+#ifdef CTR_TEST
+    if (vw != VW_PAGE) { sig[SIG_END + 2] = in->fps; sig[SIG_END + 3] = in->fps >> 8; }
+#endif
+    sig[SIG_END + 4] = (uint8_t)vw; sig[SIG_END + 5] = (uint8_t)lit; sig[SIG_END + 6] = (uint8_t)(live ? tourAt + 1 : 0); sig[SIG_END + 7] = 1;
     /* the map follows the camera and STATS counts the time: those are always drawn */
-    if (!memcmp(sig, lastSig, sizeof sig) && tick > 1 && page == P_SHANTAE) return 0;
+    if (!memcmp(sig, lastSig, sizeof sig) && tick > 1 && (vw != VW_PAGE || page == P_SHANTAE)) return 0;
     memcpy(lastSig, sig, sizeof sig);
     F = fb; FW = LINK_W; FH = LINK_H;
-    rect(0, 0, LINK_W, LINK_H, BG);
-    if (s.state != 2 && s.state != 5 && s.maxHearts == 0) {             /* title, file select: nothing to show yet */
-        textC("SHANTAE DUAL 3DS", 160, 100, GOLD); textC("START OR CONTINUE A GAME", 160, 120, GREY);
-        if (noteT > tick) textC(noteTxt, 160, 140, GREEN);      /* 0.26: a quick save or load here */
-        gear(GEAR_X, GEAR_Y, LGREY);
-        return 1;
-    }
-    /* title bar: the place and the time to dusk or dawn ($C3E9: +4 a frame, night from $8000) */
+    view = vw; tourShown = 0; memset(thas, 0, sizeof thas);
     char b[48], t[16];
-    int night = (s.time & 0x8000) != 0, left = ((night ? 0x10000 : 0x8000) - s.time) / 4;
-    mmss(t, sizeof t, left);
-    if (noteT > tick) text(noteTxt, 6, 6, GREEN);               /* 0.26: LOADED SLOT n, QUICK SAVED ... */
-    else text(s.area[0] ? s.area : "SHANTAE", 6, 6, GOLD);
-    snprintf(b, sizeof b, "%s %s", night ? "DAWN" : "DUSK", t); textR(b, GEAR_X - 6, 6, night ? PURPLE : GOLD);
-    gear(GEAR_X, GEAR_Y, LGREY);
-    rect(0, 18, LINK_W, 1, SEL);
-    if (page == P_SHANTAE) pageShantae(&s);
-    else if (page == P_PROGRESS) pageProgress(&s, in);
-    else if (bossPanelOn) drawBossPanel();                      /* a boss fight: its health instead of the map and its cards (link.js drawWorld) */
+    if (vw == VW_QUIET) drawQuiet(lit);
+    else if (vw == VW_SHOP) drawShop(&s, lit);
     else {
-        if (!map_draw(fb, 0, 21, LINK_W, 199, in, drawIcon, mapTag)) textC(map_status(), 160, 116, GREY);
-        else {                                                  /* the zoom level in the map's corner (tap to change) */
-            int z = map_zoom_level(); const char *zt = z == 1 ? "X1" : z == 2 ? "X2" : "ALL";
-            int w = 8 * (int)strlen(zt) + 4; rect(LINK_W - w, 21, w, 11, BG); text(zt, LINK_W - w + 2, 23, GOLD);
+        rect(0, 0, LINK_W, LINK_H, BG);
+        /* title bar: the place and the time to dusk or dawn ($C3E9: +4 a frame, night from $8000) */
+        int night = (s.time & 0x8000) != 0, left = ((night ? 0x10000 : 0x8000) - s.time) / 4;
+        mmss(t, sizeof t, left);
+        if (noteT > tick) text(noteTxt, 6, 6, GREEN);           /* 0.26: LOADED SLOT n, QUICK SAVED ... */
+        else text(s.area[0] ? s.area : "SHANTAE", 6, 6, GOLD);
+        snprintf(b, sizeof b, "%s %s", night ? "DAWN" : "DUSK", t); textR(b, GEAR_X - 6, 6, night ? PURPLE : GOLD);
+        mark(TB_TIMER, GEAR_X - 6 - 8 * (int)strlen(b) - 2, 4, 8 * (int)strlen(b) + 4, 12);
+        gear(GEAR_X, GEAR_Y, LGREY); mark(TB_GEAR, GEAR_X, GEAR_Y, 13, 13);
+        rect(0, 18, LINK_W, 1, SEL);
+        if (page == P_SHANTAE) pageShantae(&s);
+        else if (page == P_PROGRESS) pageProgress(&s, in);
+        else if (bossPanelOn) drawBossPanel();                  /* a boss fight: its health instead of the map and its cards (link.js drawWorld) */
+        else {
+            if (!map_draw(fb, 0, 21, LINK_W, 199, in, drawIcon, mapTag)) textC(map_status(), 160, 116, GREY);
+            else {                                              /* the zoom level in the map's corner (tap to change) */
+                int z = map_zoom_level(); const char *zt = z == 1 ? "X1" : z == 2 ? "X2" : "ALL";
+                int w = 8 * (int)strlen(zt) + 4; rect(LINK_W - w, 21, w, 11, BG); text(zt, LINK_W - w + 2, 23, GOLD);
+                mark(TB_ZOOM, LINK_W - w, 21, w, 11);
+            }
+            mapCards(in, &s);
         }
-        mapCards(in, &s);
+        if (!bossPanelOn) drawBoss();
+        if (dp.on) dancePop(&s);
+        /* tab bar (0.28: the tabs 80 wide, then the note and FF) */
+        static const char *TABS[] = { "SHANTAE", "MAP", "PROGRESS" };
+        for (int i = 0; i < 3; i++) { rect(i * TAB_W, TAB_Y, TAB_W - 2, 18, i == page ? SEL : PANEL); textC(TABS[i], i * TAB_W + (TAB_W - 2) / 2, 227, i == page ? WHITE : LGREY); }
+        mark(TB_TABS, 0, TAB_Y, 3 * TAB_W - 2, 18);
+        noteButton();
+        ffButton(lit);
+        if (live) { drawTour(); tourShown = 1; }
     }
-    if (!bossPanelOn) drawBoss();
-    if (dp.on) dancePop(&s);
-    /* tab bar */
-    static const char *TABS[] = { "SHANTAE", "MAP", "PROGRESS" };
-    for (int i = 0; i < 3; i++) { rect(i * 94, 222, 92, 18, i == page ? SEL : PANEL); textC(TABS[i], i * 94 + 46, 227, i == page ? WHITE : LGREY); }
-    noteButton();
 #ifdef CTR_TEST
-    if (in->fps) { snprintf(b, sizeof b, "%u", in->fps); textR(b, 320, 227, GREY); }   /* scripted tests read the frame count here */
+    if (in->fps) { snprintf(b, sizeof b, "%u", in->fps); rect(LINK_W - 8 * (int)strlen(b) - 2, 211, 8 * (int)strlen(b) + 2, 10, BG); textR(b, LINK_W, 212, GREY); }   /* scripted tests read the frame count here */
 #endif
     return 1;
 }
@@ -1567,8 +2237,13 @@ enum { MP_PAUSED, MP_SETTINGS, MP_STATES };                     /* the menu's pa
 static int menuPage, listenAct = -1;                            /* the page; on SETTINGS, the action waiting for a button */
 static int menuFocus, armSlot = -1, armAct, menuMsgCol;          /* 0.26: the D-pad's button, the armed one (SURE?), the message's colour */
 static uint32_t armUntil; static char menuMsg[32];
-static void menuReset(int pg) { menuPage = pg; listenAct = -1; menuFocus = 0; armSlot = -1; menuMsg[0] = 0; }
+static void menuReset(int pg) { menuPage = pg; listenAct = -1; menuFocus = 0; armSlot = -1; menuMsg[0] = 0; tourCalm = 0; }
 int link_tap(int x, int y, const LinkIn *in) {
+    if (view == VW_QUIET || view == VW_SHOP) {                  /* 0.28: FF, and anywhere else the menu (no gear here) */
+        if (x >= FF_X && y >= TAB_Y) { link_ff(2); return -1; }
+        menuReset(MP_PAUSED); return LINK_TAP_MENU;
+    }
+    if (tourShown && view == VW_PAGE) { tourTap(x, y); return -1; }   /* 0.28: only the tour's buttons */
     if (x >= GEAR_X - 8 && y < 20) { menuReset(MP_PAUSED); return LINK_TAP_MENU; }
     if (card.on) {                                              /* the ending card: CLEAR and SAVE */
         if (!card.saved && y >= 212 && y < 230) {
@@ -1577,9 +2252,10 @@ int link_tap(int x, int y, const LinkIn *in) {
         }
         return -1;
     }
-    if (y >= 222) {
-        if (x < 282) page = x / 94;
-        else if (x < NOTE_X + NOTE_W + 2) { dp.on = !dp.on; dp.manual = 1; }   /* the note: the dance list */
+    if (y >= TAB_Y) {
+        if (x < NOTE_X) { page = x / TAB_W; if (page > P_PROGRESS) page = P_PROGRESS; }
+        else if (x < FF_X) { dp.on = !dp.on; dp.manual = 1; }  /* the note: the dance list */
+        else link_ff(2);                                        /* 0.28: FF */
         memset(lastSig, 0xFF, sizeof lastSig);
         return -1;
     }
@@ -1608,11 +2284,12 @@ int link_tap(int x, int y, const LinkIn *in) {
         else if (prefs.progView == V_STATS && y >= 192 && y < 214 && x >= 240) {
             if (statArm <= tick) statArm = tick + 24;           /* tap again within ~4 s */
             else {
-                int32_t b = prefs.borders, v = prefs.progView; uint8_t k[8], nw = prefs.narrow, o3 = prefs.old3ds, fs = prefs.frameskip, nc = prefs.nocpad;
+                int32_t b = prefs.borders, v = prefs.progView; uint8_t k[8], nw = prefs.narrow, o3 = prefs.old3ds, fs = prefs.frameskip, nc = prefs.nocpad, tr = prefs.tour;
                 memcpy(k, prefs.keys, sizeof k);
                 memset(&prefs, 0, sizeof prefs); prefs.borders = b; prefs.progView = v; prefs.narrow = nw; prefs.since = (int64_t)time(NULL);
                 memcpy(prefs.keys, k, sizeof k);
                 prefs.old3ds = o3; prefs.frameskip = fs; prefs.nocpad = nc;   /* 0.19: RESET counts only the stats (it cleared these two) */
+                prefs.tour = tr;                                /* 0.28: and the tour stays seen */
                 prefsDirty = 1; statArm = 0;
             }
         }
@@ -1635,7 +2312,7 @@ const char *link_place(const LinkIn *in) {
 }
 
 /* ------------------------------------------------------------------ the menu (gear)
- * PAUSED: RESUME, SAVE STATES, SETTINGS, QUIT. SAVE STATES (0.26, the Dual Playbook's 12-save-states.md; 0.1-0.25 had three
+ * PAUSED: RESUME, SAVE STATES, SETTINGS, APP TOUR (0.28), QUIT. SAVE STATES (0.26, the Dual Playbook's 12-save-states.md; 0.1-0.25 had three
  * slots side by side on the first page, saving and loading at a tap): four cards, 2 x 2, each the game's picture when it was
  * saved (or a dim EMPTY frame), SLOT n, when (or EMPTY, 0.27), the place, and SAVE and LOAD. SAVE on an empty slot saves at once; SAVE on a
  * used one and LOAD arm (red, SURE?) and a second press acts; LOAD on an empty slot is dim. One armed button at a time:
@@ -1768,13 +2445,14 @@ int link_menu_back(void) {
 int link_menu_focus(void) { return menuFocus; }
 static int armedOn(const LinkMenu *m, int i, int k) { return armSlot == i && armAct == k && (int32_t)(armUntil - m->ms) > 0; }
 
-static const char *const PAUSE_ROW[4] = { "RESUME", "SAVE STATES", "SETTINGS", "QUIT" };
+#define PAUSE_N 5                                               /* 0.28: APP TOUR before QUIT */
+static const char *const PAUSE_ROW[PAUSE_N] = { "RESUME", "SAVE STATES", "SETTINGS", "APP TOUR", "QUIT" };
 static void menuPaused(const LinkMenu *m) {
     text("PAUSED", 6, 6, GOLD);
     fpsLine(m);
     gear(GEAR_X, GEAR_Y, GOLD);
     rect(0, 18, LINK_W, 1, SEL);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < PAUSE_N; i++) {
         button(60, PAUSE_Y(i), 200, 30, PAUSE_ROW[i], 1);
         if (menuFocus == i) focusBox(60, PAUSE_Y(i), 200, 30);
     }
@@ -1837,6 +2515,7 @@ static int pausedRow(int i) {
     if (i == 0) return MENU_RESUME;
     if (i == 1) { menuPage = MP_STATES; menuFocus = 0; armSlot = -1; menuMsg[0] = 0; return MENU_REDRAW; }
     if (i == 2) { menuPage = MP_SETTINGS; listenAct = -1; return MENU_REDRAW; }
+    if (i == 3) { tourStart(); return MENU_RESUME; }           /* 0.28: APP TOUR, over the game (it waits for play) */
     return MENU_QUIT;
 }
 /* a press of slot i's SAVE (k 0) or LOAD (k 1), by a tap or A */
@@ -1873,15 +2552,15 @@ int link_menu_tap(int x, int y, const LinkMenu *m) {
         }
         return MENU_NONE;
     }
-    if (x >= 60 && x < 260) for (int i = 0; i < 4; i++) if (y >= PAUSE_Y(i) && y < PAUSE_Y(i) + 30) return pausedRow(i);
+    if (x >= 60 && x < 260) for (int i = 0; i < PAUSE_N; i++) if (y >= PAUSE_Y(i) && y < PAUSE_Y(i) + 30) return pausedRow(i);
     return MENU_NONE;
 }
 int link_menu_key(int key, const LinkMenu *m) {
     if (menuPage == MP_PAUSED) {
-        if (menuFocus < 0 || menuFocus > 3) menuFocus = 0;
+        if (menuFocus < 0 || menuFocus >= PAUSE_N) menuFocus = 0;
         if (key == MKEY_A) return pausedRow(menuFocus);
         if (key == MKEY_UP && menuFocus > 0) menuFocus--;
-        else if (key == MKEY_DOWN && menuFocus < 3) menuFocus++;
+        else if (key == MKEY_DOWN && menuFocus < PAUSE_N - 1) menuFocus++;
         else return MENU_NONE;
         return MENU_REDRAW;
     }

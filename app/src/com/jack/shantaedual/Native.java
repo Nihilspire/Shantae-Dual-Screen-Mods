@@ -47,6 +47,19 @@ public final class Native {
     public static native int stateSave(String path);
     public static native int stateLoad(String path);
 
+    // REWIND (0.65, native/rewind.c). Not in the recomp alpha's library: MainActivity.rewindAvailable() checks first.
+    /** On or off (off frees the history), its budget in MB, a state every n frames. On the emu thread. */
+    public static native void rewindSet(boolean on, int mb, int every);
+    public static native void rewindEvery(int every);
+    /** One step back: 1 stepped, 0 at the oldest, -1 nothing kept. The next runFrame draws it. */
+    public static native int rewindStep();
+    /** States held, history KB, a state's bytes, last take us, mean us, mean delta bytes, budget MB, on, last step, every. */
+    public static native void rewindInfo(int[] out10);
+
+    // Crash reports (0.65, native/crashlog.c, Dual Playbook 15): the native handler writes a native crash's lines to path.
+    // Not in the recomp alpha's library (MainActivity catches the missing call).
+    public static native void crashInstall(String path);
+
     // RetroAchievements (0.61, softcore only; native/ra.c and rajni.c, driven by Ra.java). Not in the recomp alpha's
     // library: MainActivity.raAvailable() checks before any is called.
     public static native boolean raInit();

@@ -5,10 +5,12 @@
  * is Shantae (USA). sdmc:/3ds/shantae-dual/shantae.gbc (0.1-0.4) still works. The battery save, states, settings and
  * monsters met are written next to the ROM. Nothing from the game ships in the .3dsx.
  *
- * Controls: D-pad, A, B, Start, Select as on the Game Boy. R held: fast-forward (3x, no sound). A, B, Start, Select and
+ * Controls: D-pad, A, B, Start, Select as on the Game Boy. R held: fast-forward (3x, no sound); 0.28: FF in the Link
+ * screen's tab bar keeps it on until tapped again. A, B, Start, Select and
  * fast-forward can be moved to other buttons on the menu's SETTINGS page. L+X / L+Y: quick save / load (0.26: a state of
  * their own, not slot 1). Start+Select: save and quit. Touch: the Link screen (tabs, tap an item to equip it); the gear in
- * its top right corner pauses and opens the menu (RESUME, SAVE STATES: slots 1-4 with pictures, SETTINGS, QUIT). */
+ * its top right corner pauses and opens the menu (RESUME, SAVE STATES: slots 1-4 with pictures, SETTINGS, APP TOUR, QUIT).
+ * 0.28: while the Link screen shows the game's logo (the quiet screen) or a shop's card, a tap anywhere but FF opens it. */
 #include <3ds.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -401,6 +403,8 @@ int main(int argc, char **argv) {
             }
         }
 #endif
+        in.ff = (unsigned)ff;                                      /* 0.28: FF lights while its button is held */
+        ff |= link_ff(-1);                                         /* 0.28: and runs while it's on (tapped) */
         static int menuOpen;
         if (menuOpen) {                                            /* the gear's menu: the game waits */
             menu.ms = (u32)osGetTime(); menu.now = (int64_t)time(NULL);
@@ -451,6 +455,7 @@ int main(int argc, char **argv) {
             int item = link_tap(tapX, tapY, &in);
             if (item >= 0) gb_poke(0xCA84, item);                  /* equip as the game's inventory does */
             saveHall();                                            /* SAVE on the ending card */
+            savePrefs();                                           /* 0.28: the tour's seen mark (only when something changed) */
             if (item == LINK_TAP_MENU) {
                 /* the picture saves get (0.26): the game's last frame, whole and in its shape (WIDE VIEW's too), taken now;
                    the menu is on the bottom screen and the game waits, so it never shows the menu */
@@ -472,7 +477,7 @@ int main(int argc, char **argv) {
            3 frames take 3 refreshes, which owes 3 again. */
         static double avgGb, avgOther;                             /* ticks */
         u64 t0 = svcGetSystemTick();
-        int runs = ff ? 3 : 1;                                    /* fast-forward (R held) */
+        int runs = ff ? 3 : 1;                                    /* fast-forward (R held, or FF on) */
         if (!ff && link_frameskip(-1) && (!n3ds || link_old3ds(-1)))
             while (runs < 4 && runs * avgGb + avgOther + SYSCLOCK_ARM11 / 1000.0 > runs * (SYSCLOCK_ARM11 / SCREEN_HZ)) runs++;
         for (int r = 0; r < runs; r++) {

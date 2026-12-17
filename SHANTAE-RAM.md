@@ -23,11 +23,11 @@ bank 3 mapped at $D000 during play).
 | $CA9D | 1 | Rottytops' story step, 0-6 (scripts in banks 0B, 20, 26 write it with op $94). 6 comes at the end of her talk after the Simmer Stone; only then does the Zombie Caravan move (see "Zombie Caravan") | Verified (the move needs 6); likely (the talk, from the text the script shows) |
 | $CAA0-$CAB3 | 20 | Warp squid mothers, 5 x 4 (debug fills 00 01 02 03) | Likely |
 | $CAB9 | 1 | Zombie Caravan's spot, 1-4 (new game: 4, Ghost Forest / Archer Forest). See "Zombie Caravan" | Verified |
-| $CABA | 1 | Fighter's Gear: Cuff (shop "cuff 500") | Likely (shop table) |
-| $CABB | 1 | Fighter's Gear: Sash ("sash 400") | Likely (shop table) |
-| $CABC | 1 | Fighter's Gear: Boot ("boot 300") | Likely (shop table) |
-| $CABD | 1 | Fighter's Gear: Tiara ("tiara 900") | Likely (shop table) |
-| $CAC2-$CAC5 | 4 | Shop prerequisites for Cuff, Sash, Boot, Tiara | Likely |
+| $CABA | 1 | Fighter's Gear: Cuff (shop "cuff 500"). A purchase adds 1 (1A:7035), so buying one again makes 2 | Verified (Dec 17: the boot, 1 → 2) |
+| $CABB | 1 | Fighter's Gear: Sash ("sash 400") | Verified (same code) |
+| $CABC | 1 | Fighter's Gear: Boot ("boot 300") | Verified |
+| $CABD | 1 | Fighter's Gear: Tiara ("tiara 900") | Verified (same code) |
+| $CAC2-$CAC5 | 4 | Shop stock flags for Cuff, Sash, Boot, Tiara: set to 1 by a new game and by every file load (04:4976, 04:4B3C), cleared by a purchase (1A:704C). 0 makes the list show OUT, but it still sells the piece. Not prerequisites (as this row said before Dec 17). See "Shops" | Verified |
 | $CB1B-$CB3B | 33 | Flag bit array. Test: bank 4 $4C5B, clear: $4C2C (args: mask, byte offset from $CB1B) | Verified |
 | $CB1B.2 + n | bits | Heart Holder n (table bank $11 $6EFF) | Likely |
 | $CB1B.10 + n | bits | Baby Warp Squid n (table bank $11 $6F0F) | Likely |
@@ -47,15 +47,26 @@ not the music: the same schedule worked after 0, 17 and 41 frames of waiting, in
 Healing and the warps (Warp 1 from 14: flash, then the town; $CBFD stays the same across the towns). Player cel bank
 (node 0 +$2E) after: Monkey 60, Elephant 6F, Spider 77, Harpy 70.
 
+## Battery save and the file screen's check (Dual 0.65, IMPORT SAVE)
+
+| What | Where | Status |
+|---|---|---|
+| Three files | SRAM $A000, $A400, $A800 (files 1-3), each the save block's 204 bytes ($CA70-$CB3B) and then a check word, low byte first: the 16-bit sum of those bytes, inverted (`~sum & $FFFF`) | Verified (tests/save/verdict.py) |
+| The check | 04:4CA2, run by the file screen for each file. Its answer goes in that file's object, node +$18: 0 = taken. The file objects run bank $05 PC $74C0-$7520, with +$63 = the file (0-2) | Verified |
+| A file that fails | picking it starts a new game in it and writes over it (0A:4474) | Verified |
+| Power-on | nothing is checked or written until a file is picked, so booting a save says nothing about it: only the file screen's answers do. A block of zeros with the word $FFFF passes, by the formula | Verified |
+| Loading a file | its 204 bytes go to $CA70 and the game plays ($C39D 2) without writing the battery save | Verified |
+
 ## Live state
 
 | Address | Size | Meaning | Status |
 |---|---|---|---|
 | $C377 | 2 | Frame counter (16-bit) | Verified |
 | $C37A/$C37B/$C37C | 1 each | Stopwatch: frames (counts down from 60), seconds, minutes (bank 1 $426B) | Verified |
-| $C39D | 1 | Game state: 2 = playing, 5 = dialogue, 0 = title / file select / menus, 1 = intro | Verified |
+| $C39D | 1 | Game state: 2 = playing, 5 = dialogue and also walking a town's street (see "Towns"), 0 = title / file select / menus (the inventory too), 1 = intro | Verified |
 | $C389 | 1 | Debug teleport menu index | Verified |
 | $C3E9 | 2 | Time of day: +4 per frame, wraps every 16384 frames (4:34). High byte >= $80 = night (the firefly handler, bank $11 $733A, tests bit 7 of $C3EA). The tick is 01:6039, far-called from 00:0878; it stops while $C3D5 is set (scripted scenes) | Verified |
+| $C3D5 | 1 | The day's clock stopped. 1 from the step that starts an area change to the end of its fade-in, in scenes (with $CB70), a transformation (72 frames, with $CB70), the respawn after a death, the intro and the inventory; 2 all through the Tinkertank's fight (map $39), which is played. Dual's quiet screen takes only 1 (see "Quiet screen") | Verified (0.65: 10,822 driver dumps) |
 | $C3FD | 1 | Zombie Caravan move pending: 1 from nightfall (01:6062; $C3FC is set at every day/night change), cleared by the move (12:425D) and by loading a game (0A:4465 / 4670 / 474A) | Verified |
 | $CA00 | 1 | Screen column of the camera in the current area | Verified |
 | $CB18 | 1 | ROM bank of the current map data | Likely |
@@ -75,9 +86,49 @@ Healing and the warps (Warp 1 from 14: flash, then the town; $CBFD stays the sam
 |---|---|
 | $3964A3 | LZSS stream (Okumura: 4 KB ring of spaces, r = $FEE, flags LSB-first, 1 = literal) unpacking to the $1800-byte tileset loaded at VRAM bank 1 $8000. ASCII glyph c = tile $100 + c (offset $1000 + c*16); tiles $100-$11F are HUD icons ($0B gem, $0D heart, $1D empty heart, $0E/$1E note, $1C/$0C star, $1B x). Text ink = colour 1, background = colour 3. Text-box frame pieces: `{` `|` `}` DEL `[` `\` `]` |
 | bank 1 $41BD | LZSS decompressor (params in HRAM $94-$9B: src, bank $96, dest, VBK, end) |
-| $7C801.. | Shop tables: [prereq ptr][name 9 chars][qty][price][dest var][script] |
+| $7C7FE.. | Shop tables (bank $1F), five, one after another: a count, then 20-byte entries [stock flag address][name and price, 9 chars][how many][price][count's address][far pointer to the description]. See "Shops" |
 | $A5FE0.. | Signpost text: "Welcome to X. West: Y, East: Z." for every overworld area |
 | bank $11 $6EFF/$6F0F/$6F4F | (byte, mask) flag tables for heart holders / squids / fireflies |
+
+### Title screen (Dual 0.65: the quiet screen's logo, link.js `buildLogo`)
+The logo as the title shows it, rebuilt from the ROM and checked against the driver's title screenshot on all 144 rows
+(0 pixels differ; the ROM build against a VRAM build: 7680 of 7680).
+
+| What | Where |
+|---|---|
+| BG map | 0x342B85: 20 x 18 (tile, attribute) pairs, the same as VRAM. BG palettes at 0x34221C |
+| BG tiles | **signed** numbers (LCDC bit 4 off, the $8800 mode: LCDC reads $E5 at the frame's end): tile t at $9000 + 16t, i.e. 0x1000 + 16t in the bank-0 tileset. That tileset is LZSS at 0x3417D6 ($A10 bytes packed, $1550 unpacked), loaded at $8000 |
+| Letters | the palette-1 cells (bank 0, no flips) |
+| Backdrop | the cells of palettes 0 and 5, all reds: (27,0,0), (25,0,0), (22,0,0), (17,0,0), (31,0,0), (29,0,0). Keyed away by a flood fill from those cells over those colours |
+| Sprites | 18 of them, 8 x 16, the letters' highlights. The game switches sprites on at the top of the frame (OBJ reads off at its end) and puts them in the same places every frame: OAM (y, x, tile, attribute) in link.js `LOGO_SPR`; attribute $0A = bank 1 palette 2, $08 = bank 1 palette 0 |
+| Sprite palettes and tiles | OBJ palettes at 0x3773B4 (bank $DD); the tiles in the raw runs after them: tile t at 0x377475 + 16t below $10, 0x377502 + 16t below $24 |
+| The logo | the top 48 rows, cut to its ink: 1887 pixels (1687 from the BG, 200 from the sprites), 119 x 40, from x 17 and y 3 |
+
+A first try that read the tile numbers unsigned and left the sprites out gave a 3439-pixel, 120 x 48 "logo" that matched a
+VRAM build made with the same mistake. Only the comparison with the real screenshot showed it.
+
+## Quiet screen (Dual 0.65)
+What the Link page reads to decide that there's nothing to follow (link.js `quietHeld`, Dual Playbook 05). Measured on
+driver dumps (tests/quiettest.py's moments, every boss fight, and 10,822 dumps on disk).
+
+| Moment | $C39D | $CB70 | $C3D5 | Quiet? |
+|---|---|---|---|---|
+| Title | 0 | 1 at times | 0 | yes (no hearts yet) |
+| File select | 0 | 1 at times | 0 | yes (no hearts yet) |
+| Intro | 1 | 0 or 1 | 0 or 1 | yes |
+| Scene holding her (warp $0C's Mayor scene) | 2 | 1 | 1 | yes |
+| Area change (the overworld's edge: $C3D5 at frame 9, black at 47, $CB70 at 120, back at 140, all off at 199) | 2 | 0, then 1 | 1 | yes |
+| Transformation (72 frames) | 2 | 1 | 1 | yes, briefly |
+| Respawn after a death | 2 | 0 | 1 | yes |
+| Talk (the Mayor's room, from about frame 320) | 5 | 0 | 0 | yes: 5 off a street |
+| Walking a town's street (warp $04) | 5 | 0 | 0 | no (`ShantaeMap.onStreet`) |
+| Inventory | 0 | 0 | 1 | no |
+| Play | 2 | 0 | 0 | no |
+| The Tinkertank's fight (map $39) | 2 | 0 | **2** | no |
+| Other boss fights | 2 | 0 | 0 | no |
+
+The dance pose sets none of them. Talk on a town's street can't be told from walking there (both 5 with no flags). Two
+polls in a row make it quiet, three make it go; the credits have their own card.
 
 ## Debug mode
 
@@ -446,6 +497,31 @@ ROM at run time.
   $39 everywhere, the same as the debug list's broken entry 33), and walking to the door and pressing Up does nothing
   (the door objects are alive). The gate → town links come from the gate objects' parameter (type 156, param = town),
   and every town's own gates door was played and leads back to the matching gate room.
+
+## Shops (Dual 0.66: the Link screen's shop helper, link.js `shopTick` / `drawShop`)
+Found on the driver on Dec 17 2026: a write tracer, node logs every frame, and visits to all five shops (tests/shoptest.py
+makes them from d4.st: warp to the town, walk to the shop's door, Up, walk to the counter, B through the greeting).
+
+| What | Where / format | |
+|---|---|---|
+| The five shops | 1F:47A1 reads `$C000` (1-5: Scuttle Town, Water Town, Oasis Town, Zombie Caravan, Bandit Town; world.js `TOWNS` order) and jumps to a stub (1F:47BD / 47C7 / 47D1 / 47DB / 47E5) that `call $0540`s the list script 1A:6C91 (an inline far pointer) with its town's table. Nothing else in the ROM calls 1A:6C91 | Verified |
+| Tables | bank $1F, a count byte, then the entries: 1F:47FF (7, Scuttle Town), 1F:488C (11, Water Town, the only one with gear), 1F:4969 (10, Oasis Town), 1F:4A32 (10, Zombie Caravan), 1F:4AFB (10, Bandit Town). Each ends with Exit (count's address 0, how many 0, price 0) | Verified |
+| An entry, 20 bytes | +0 the stock flag's address (gear only, else 0); +2 the list's line, 9 ASCII chars (a short name, then the price or OUT); +11 how many a purchase adds (1, 5, 10 or 20); +13 the price; +15 the count's address ($CA70 + item, or the gear's $CABA-$CABD); +17 a far pointer (low, high, bank) to the description | Verified |
+| Descriptions | bank $29: the far pointer leads to [the text's address][the text][$FF] (the address is the block + 2), e.g. 29:448F the small vial's, 29:487B Exit's. Four more blocks nothing points at (29:46F4, 29:4723, 29:4759, 29:4781: a haircut, a perm and new clothes twice) look like wares that were cut | Verified |
+| The list's workspace | $CC8A-$CC8C 1F:4786 (the return); $CC8D the top row shown; $CC8E the cursor's row (0-5: six rows show); **$CC8F-$CC91 the table's first entry (far pointer); $CC92 the entries; $CC96 the cursor's entry**; $CC93-$CC95 entry + 3 (changes as it draws); $CC9A entries - 1; $CC9B 6. Set when the list opens and **never cleared**: read them only while the list script runs | Verified |
+| The shopkeeper's node | slot 7 in Water Town, Oasis Town, the Zombie Caravan and Bandit Town, slot 9 in Scuttle Town (w3:$D000 + slot * $7E). Idle 1F:4745; talk 1F:4752 and the greeting in bank $01 | Verified |
+| The list in that node | 1A:6D5A sets up, **1A:6D84 browsing** (also while a description types: the typer is node 6, 8 in Scuttle Town, at 1A:75CE-77A6); B on an item, then B: **Buy it? at 1A:6FC0** (Yes above No: Down then B is No, back to 6D84); Yes: 1A:6FDA, then Thanks! in the game's text code in bank $01 (01:55F5-5605 the text, 01:57F9 / 580C waiting for B), then 6D84. With too few gems the B after the description goes straight to bank $01 (no Buy it?): the game says so and sells nothing. B on Exit: **its Yes/No at 1A:715D** (a B within about 16 frames of the last Down is dropped); No: 6D84, with the cursor on the entry above Exit; Yes: **Come again!** in bank $01 with the list gone, then B: 1F:4796, 1F:4745, and `$C39D` 5 → 2. Shantae's own node runs 1A:736E-7434 at the counter | Verified |
+| The rule the page uses | a node in 1A:6C91-735F opens the list (none in 12,471 other stored driver dumps and 820 driver states, Dec 17; tests/shoptest.py scans the 12,250 dumps outside the shop folders each run; the other bank-$1A code seen runs at 45xx-53xx (the ship), 68xx and the shop's own 73xx-77xx). It stays open while that node is there or in bank $01, except with the cursor on Exit: that bank-$01 moment is Come again! | Verified (tests/shoptest.py) |
+| State | `$C39D` 5 from the talk to Come again! (walking in the shop's room is 2) | Verified |
+
+The game's rules, all on the driver:
+- The list always shows every entry, whatever she has.
+- Too few gems: the game never asks Buy it?; after the description it says so and sells nothing.
+- Counts stop at 99, and the whole price is taken: a vial at 99 cost 50 gems and stayed 99; muffins at 97 (five for 20)
+  cost 20 and made 99. 255 + 1 would make 0 (not a real state).
+- Gear she has: a purchase clears its stock flag, so the list shows OUT, but B still buys it again (the boot: 300 gems,
+  $CABC 1 → 2). A file load sets every stock flag again, so the list's OUT says nothing about what she has.
+- B picks and answers; A does nothing in the list. After a purchase the gems count down 10 every 8 frames.
 
 ## 3D view (0.11, playtest)
 PLAYTEST CODES > 3D VIEW draws level rooms in 3D on the main screen (assets/view3d, a transparent WebView between the

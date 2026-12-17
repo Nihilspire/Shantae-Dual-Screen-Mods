@@ -69,7 +69,7 @@ def open_menu(b, vw, vh, mode='pause', **kw):
     pg.add_init_script(init(mode, **kw))
     pg.goto('file://%s/app/assets/menu/index.html' % ROOT); pg.wait_for_timeout(400)
     if mode == 'pause': pad(pg, 'down'); pad(pg, 'ok')          # RESUME, SAVE STATES
-    else: pad(pg, 'down'); pad(pg, 'down'); pad(pg, 'ok')       # CONTINUE, NEW GAME, LOAD STATE
+    else: pad(pg, 'down'); pad(pg, 'down'); pad(pg, 'ok')       # CONTINUE, START GAME, SAVE STATES (0.65; 0.60-0.64: NEW GAME, LOAD STATE)
     pg.wait_for_timeout(250)
     return ctx, pg, errs
 def pad(pg, k): pg.evaluate("pad('%s')" % k); pg.wait_for_timeout(15)
@@ -175,7 +175,7 @@ with sync_playwright() as p:
     ctx.close()
     # ---------------------------------------------------------------- the launcher
     ctx, pg, errs = open_menu(b, 854, 480, mode='launcher'); calls(pg); s = st(pg)
-    check('launcher: LOAD STATE opens SAVE STATES', s['page'] == 'states' and s['mode'] == 'launcher', (s['page'], s['mode']))
+    check('launcher: SAVE STATES opens its page', s['page'] == 'states' and s['mode'] == 'launcher', (s['page'], s['mode']))
     check('launcher: focus on the first LOAD that can load', s['focus'] == 1, s['focus'])
     tap(pg, 'save2'); tap(pg, 'save1'); c = calls(pg); s = st(pg)
     check('launcher: SAVE is dim (no save, no arm)', not c and not s['arm'], (c, s['arm']))

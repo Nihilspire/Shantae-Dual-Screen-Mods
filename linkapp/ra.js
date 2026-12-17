@@ -255,7 +255,8 @@
   // Pacing (0.10, as Xenogears Link): position, camera, state and HRAM are read often, everything else (VRAM above all)
   // less often. Hot stays at 100 ms or faster everywhere, because the Select byte is in HRAM.
   var mapOn = false, moveAt = 0, lastPos = '', pace = '';
-  if (R.setHot) R.setHot('c300,c900,cb00,ff80');              // $C39D, $C9E9.. camera, $CB43.. Shantae, $FF8B
+  // 0.21: and $CC00, a shop's cursor (the page reads it only while a shop's list is up; hot blocks go out only when asked for)
+  if (R.setHot) R.setHot('c300,c900,cb00,ff80,cc00');         // $C39D, $C9E9.. camera, $CB43.. Shantae, $FF8B, $CC96
   function moving() { return Date.now() - moveAt < 1500; }
   setInterval(function () {
     if (problem()) return;
@@ -284,6 +285,8 @@
     lastHang: function () { return R.lastHang ? R.lastHang() : ''; },
     version: function () { return R.version(); },
     running: function () { return !problem(); },
+    /** 0.21: RetroArch says the game is paused (GET_STATUS PAUSED): the page keeps its last view at 40% (Dual Playbook 05). */
+    paused: function () { return !problem() && status().state === 'PAUSED'; },
     raStatus: function () { var s = status(); return { problem: problem(), state: s.state || '', game: s.game || '', version: s.version || '',
                                                        host: s.host || '', port: s.port || 0, rom: rom, age: s.age }; },
     mem: function (spec) { return problem() ? '' : mem(spec); },

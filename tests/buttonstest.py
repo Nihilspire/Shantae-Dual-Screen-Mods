@@ -1,10 +1,13 @@
 """buttonstest.py [OUTDIR] [--old=ZIP_OR_DIR] - SCREENS > LINK BUTTONS (0.48), Dual mode, headless Chromium, a mock Native.
-  1. NORMAL draws as the 0.47 page did: every tab and the dance pop-up, pixel for pixel, at four screen shapes (the 0.47
-     page comes from its source zip beside the repo); the title's waiting screen draws the same text. The pages compared run on a
-     stepped clock, so what they show doesn't depend on how busy the machine is (on the real one this part failed under load).
+  1. NORMAL draws as the old page did: every tab and the dance pop-up, pixel for pixel, at four screen shapes (the old
+     page comes from 0.64's source zip beside the repo, or --old; 0.48-0.64 compared with 0.47's, which is gone); the
+     title and Risky's talk at Dribble Fountain show the quiet screen (0.65) with FF alone, and that talk's RAM in play
+     draws its tabs as the old page did. The pages compared run on a stepped clock, so what they show doesn't depend on
+     how busy the machine is (on the real one this part failed under load).
   2. LARGE and LARGER at the same four shapes: each tab cell, the gear, the note and FF answer a tap; a tapped dance row
      sends that dance's presses (LARGER: also the last dance, after dragging the list); PROGRESS's views answer; a tap
-     3 px under a small button reaches it (and doesn't at NORMAL); the waiting screen's gear opens OPTIONS. No page errors.
+     3 px under a small button reaches it (and doesn't at NORMAL); the title's quiet screen has FF alone, a cell of that size,
+     and it answers (0.47-0.64 had a waiting screen with a gear to OPTIONS there). No page errors.
   3. The menu's LINK BUTTONS row steps NORMAL, LARGE, LARGER.
 OUTDIR: previews with nothing from the ROM (no font, no ROM, no video: safe to share) at NORMAL, LARGE and LARGER."""
 import os, sys, io, zipfile, tempfile, subprocess, datetime
@@ -16,7 +19,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = SR.ROOT
 OUT = next((a for a in sys.argv[1:] if not a.startswith('--')), '')
-OLD = os.path.join(os.path.dirname(os.path.realpath(ROOT)), 'Shantae Dual 0.47 source.zip')
+OLD = os.path.join(os.path.dirname(os.path.realpath(ROOT)), 'Shantae Dual 0.64 source.zip')
 for a in sys.argv[1:]:
     if a.startswith('--old='): OLD = a[6:]
 WK = '/home/claude/work/buttonstest'; os.makedirs(WK, exist_ok=True)
@@ -31,8 +34,13 @@ def dump(name, script):
 DANCE = dump('a14', 'load /home/claude/work/st/d4.st\nwarp 14\nrun 400\n')     # the debug game, in play: every dance learned
 TITLE = dump('title', 'run 1500\n')                                         # the title screen: no game in memory yet
 GAME = open('/home/claude/work/ws/df.bin', 'rb').read() if os.path.exists('/home/claude/work/ws/df.bin') else DANCE   # Dribble Fountain
+# df.bin is Risky's talk at Dribble Fountain's entrance ($C39D 5, the text box up). Since 0.65 talk shows the quiet screen
+# (tests/quiettest.py), so NORMAL's tabs are compared on the same RAM in play ($C39D 2), and the dump as it is must give
+# the quiet screen.
+TALK = GAME if GAME is not DANCE and GAME[0xC39D] == 5 else None
+if TALK: GAME = GAME[:0xC39D] + b'\x02' + GAME[0xC39D + 1:]
 
-# the 0.47 page, for NORMAL
+# the old page, for NORMAL
 oldroot = OLD
 if OLD.endswith('.zip'):
     oldroot = tempfile.mkdtemp(prefix='page047_')
@@ -40,7 +48,7 @@ if OLD.endswith('.zip'):
         for n in z.namelist():
             if n.startswith('shantae-dual/app/assets/link/') and not n.endswith('/'): z.extract(n, oldroot)
     oldroot = os.path.join(oldroot, 'shantae-dual')
-print('0.47 page from', OLD)
+print('old page from', OLD)
 
 # the page's text as it draws it (playthrough.py's hook): [text, x, y, scale] since the last whole-canvas fill
 HOOK = r"""
@@ -104,8 +112,8 @@ def same(a, b): return a.size == b.size and ImageChops.difference(a, b).getbbox(
 
 with sync_playwright() as p:
     b = p.chromium.launch()
-    # ---------------------------------------------------------------- 1. NORMAL = 0.47
-    print('1. NORMAL against the 0.47 page')
+    # ---------------------------------------------------------------- 1. NORMAL = the old page
+    print('1. NORMAL against the old page')
     for vw, vh in SIZES:
         for dn, d in (('game', GAME), ('dances', DANCE)):
             for t in ['status', 'world', 'list', 'options']:
@@ -115,20 +123,22 @@ with sync_playwright() as p:
                     if errs: fail('NORMAL %dx%d %s %s errors %s' % (vw, vh, dn, t, errs[:2]))
                     ctx.close()
                 if not same(shots[0], shots[2]):                 # it moves by itself: compare what it writes instead
-                    print('  %dx%d %s %s: the 0.47 page differs between its own loads (it animates); text compared' % (vw, vh, dn, t))
-                    if words[0] != words[1]: fail('NORMAL %dx%d %s %s text differs from 0.47' % (vw, vh, dn, t))
+                    print('  %dx%d %s %s: the old page differs between its own loads (it animates); text compared' % (vw, vh, dn, t))
+                    if words[0] != words[1]: fail('NORMAL %dx%d %s %s text differs from the old page' % (vw, vh, dn, t))
                     continue
-                if not same(shots[0], shots[1]): fail('NORMAL %dx%d %s %s differs from 0.47' % (vw, vh, dn, t))
+                if not same(shots[0], shots[1]): fail('NORMAL %dx%d %s %s differs from the old page' % (vw, vh, dn, t))
         # the dance pop-up (Select in play) and the title's waiting screen
         pops = []
         for root in (oldroot, ROOT):
             ctx, pg, errs = open_page(b, vw, vh, DANCE, root, 100, 'world', still=True); pg.evaluate('onSelect()'); pg.clock.run_for(300)
             pops.append(png(pg)); ctx.close()
-        if not same(pops[0], pops[1]): fail('NORMAL %dx%d dance pop-up differs from 0.47' % (vw, vh))
-        words = []
-        for root in (oldroot, ROOT):
-            ctx, pg, errs = open_page(b, vw, vh, TITLE, root, 100, 'status', still=True); words.append(sorted(tuple(x) for x in texts(pg))); ctx.close()
-        if words[0] != words[1]: fail('NORMAL %dx%d waiting screen text differs: %s / %s' % (vw, vh, words[0][:4], words[1][:4]))
+        if not same(pops[0], pops[1]): fail('NORMAL %dx%d dance pop-up differs from the old page' % (vw, vh))
+        # the title: since 0.65 the quiet screen (tests/quiettest.py), not 0.47's waiting screen: no text but the logo, FF alone
+        ctx, pg, errs = open_page(b, vw, vh, TITLE, ROOT, 100, 'status', still=True); qs = pg.evaluate('_linkQuiet()'); ctx.close()
+        if not qs['on'] or qs['view'] != 'quiet' or len(qs['taps']) != 1 or qs['taps'][0] != qs['box']['ff']: fail('NORMAL %dx%d title: not the quiet screen with FF alone: %s' % (vw, vh, qs['taps']))
+        if TALK:                                             # Risky's talk: the quiet screen too (0.47-0.64 drew the tabs)
+            ctx, pg, errs = open_page(b, vw, vh, TALK, ROOT, 100, 'status', still=True); qs = pg.evaluate('_linkQuiet()'); ctx.close()
+            if not qs['on'] or qs['view'] != 'quiet' or len(qs['taps']) != 1 or errs: fail('NORMAL %dx%d talk: not the quiet screen with FF alone: %s %s' % (vw, vh, qs['taps'], errs[:2]))
         print('  %dx%d checked' % (vw, vh))
     # a tap 3 px under PAUSE GAME does nothing at NORMAL
     ctx, pg, errs = open_page(b, 640, 480, DANCE, ROOT, 100, 'options')
@@ -201,11 +211,11 @@ with sync_playwright() as p:
                 got.append('last row %s' % lt[0])
             if errs: fail('%d%% %dx%d page errors %s' % (big, vw, vh, errs[:2]))
             ctx.close()
-            # the waiting screen's gear
-            ctx, pg, errs = open_page(b, vw, vh, TITLE, ROOT, big, 'status')
-            if not find(pg, 'WAITING FOR THE GAME'): fail('%d%% %dx%d no waiting screen' % (big, vw, vh))
-            click(pg, W - 4 - cell / 2.0, 4 + tabH / 2.0)
-            if ls(pg, 'sd.tab') != '"options"': fail('%d%% %dx%d waiting screen gear: %s' % (big, vw, vh, ls(pg, 'sd.tab')))
+            # the title: the quiet screen (0.65), its FF a cell of this size in the bar's corner, and nothing else to tap
+            ctx, pg, errs = open_page(b, vw, vh, TITLE, ROOT, big, 'status'); qs = pg.evaluate('_linkQuiet()')
+            if not qs['on'] or qs['taps'] != [[W - cell, H - tabH, cell, tabH]]: fail('%d%% %dx%d title: FF alone, %d px: %s' % (big, vw, vh, cell, qs['taps']))
+            click(pg, W - 0.5 * cell, by)
+            if not pg.evaluate('!!window.__ff'): fail('%d%% %dx%d title: FF' % (big, vw, vh))
             if errs: fail('%d%% %dx%d page errors %s' % (big, vw, vh, errs[:2]))
             ctx.close()
             print('  %d%% %dx%d (page %dx%d): %s' % (big, vw, vh, W, H, ', '.join(got)))

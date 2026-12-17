@@ -9,7 +9,9 @@ knight: its scene has no warp id, so the dump comes from a copy of the ROM in WO
 Link's ra.js over a fake RetroArch (as caravantest.py); the text on screen is read from GbGfx.text. Checked: names, numbers, the boss
 found in another slot and with map id 0 (a scene the game enters itself leaves $CBFD alone), the Tinkertank's cogs and stones, Risky not
 shown on her ship (her +$63 = 64 is a fade value), the red numbers at a quarter health, the map back once the boss is beaten, the small
-bar on the other tabs (not over the panel), and the panel inside the screen at four shapes and three LINK BUTTONS sizes.
+bar on the other tabs (not over the panel), and the panel inside the screen at four shapes and three LINK BUTTONS sizes. And (Link
+0.21) OPTIONS in the Tinkertank's fight at the same shapes and sizes: nothing drawn under the boss strip, and in RetroArch mode
+LOADED n goes in before the version line.
 OUT gets screenshots of the panel (our own drawing) and the map's return (game art: keep out of chat). About 5 minutes.
 Not covered: hitting a boss for real; the health addresses were found with forced hits (SHANTAE-RAM.md "Object nodes and bosses")."""
 import base64, json, os, subprocess, sys
@@ -158,6 +160,7 @@ STATUS = dict(linked=True, state='PLAYING', system='game_boy', game='Shantae (US
 ROMINFO = dict(name='Shantae (USA).gbc', crc='e994b59b', ok=True)
 def ra_mock(d):
     return """
+try { localStorage.setItem('sd.tour', '1'); localStorage.setItem('sd.setupTour', '1'); } catch (e) {}   // Link 0.21: both tours seen
 var romBin = atob('%s'), BLK = %s;
 window.__setRA = function (b) { BLK = b; };
 window.RA = { version: function () { return '0.16'; },
@@ -246,6 +249,35 @@ with sync_playwright() as pw:
                 tx = texts(page); out = [t[0] for t in tx if t[0] in ('GOLEM', '40 / 40') and (t[1] < 0 or t[2] < 0 or t[1] + len(t[0]) * 8 * t[3] > W or t[2] + 8 * t[3] > H)]
                 got = [t[0] for t in tx]
                 check('%s panel %s buttons %d (%dx%d)' % (mode, size, big, W, H), 'GOLEM' in got and '40 / 40' in got and not out, ('cut: %s' % out) if out else 'texts present')
+        # OPTIONS in the Tinkertank's fight, its three bars in the strip (Link 0.21's first build put APP TOUR on a row of its
+        # own on narrow panes, which pushed the version line under the strip on a 256 x 223 page): nothing of OPTIONS reaches
+        # below the pane, at four shapes and three LINK BUTTONS sizes, and in RetroArch mode with LOADED 2 up too (that line
+        # goes in first, the version line only where it fits)
+        tab(page, 'options')
+        for size in ('640x480', '854x480', '480x800', '413x360'):
+            vw, vh = map(int, size.split('x')); page.set_viewport_size({'width': vw, 'height': vh}); page.wait_for_timeout(300)
+            for big in (100, 150, 200):
+                page.evaluate("v => { localStorage.setItem('sd.buttons', JSON.stringify(v)); window.onLayout(); }", big)
+                feed(page, mode, tank); page.wait_for_timeout(900)
+                for step in (('as drawn', 'with LOADED 2 up') if mode == 'ra' else ('as drawn',)):
+                    if step != 'as drawn':
+                        for k in range(2):            # slot 2's LOAD arms (SURE?), the second tap loads: LOADED 2 for 3 s
+                            row = [t for t in texts(page) if t[0] in ('SAVE', 'LOAD', 'SURE?')]
+                            if not row: break
+                            y0 = min(t[2] for t in row); ld = sorted([t for t in row if t[2] == y0], key=lambda t: t[1])[-1]   # SAVE1 LOAD1 SAVE2 LOAD2 across
+                            W, H, L, T, RW, RH = page.evaluate("(function(){var c=document.getElementById('c'),r=c.getBoundingClientRect();return [c.width,c.height,r.left,r.top,r.width,r.height]})()")
+                            page.mouse.click(L + (ld[1] + len(ld[0]) * 4 * ld[3]) * RW / W, T + (ld[2] + 4 * ld[3]) * RH / H); page.wait_for_timeout(250)
+                    tx = texts(page); lab = [t for t in tx if t[0] in ('TINKERTANK', 'COGS LEFT', 'STONES LEFT')]
+                    if len(lab) != 3: check('%s OPTIONS, Tinkertank, %s buttons %d %s: the strip' % (mode, size, big, step), False, [t[0] for t in tx][:12]); continue
+                    top = min(t[2] for t in lab) - 4          # the pane's bottom: drawBoss puts a row's words 4 px under it
+                    under = [(t[0], t[2]) for t in tx if t[2] < top and t[2] + 8 * t[3] > top]
+                    got = [t[0] for t in tx]; ver = any(s.startswith('SHANTAE LINK') for s in got)
+                    check('%s OPTIONS, Tinkertank, %s buttons %d %s: nothing under the strip' % (mode, size, big, step), not under,
+                          'under: %s (pane bottom %d)' % (under, top) if under else 'version line %s, LOADED 2 %s' % (ver, 'LOADED 2' in got))
+                    if step != 'as drawn':
+                        check('%s OPTIONS, Tinkertank, %s buttons %d: LOADED 2 goes in before the version line' % (mode, size, big), not ver or 'LOADED 2' in got,
+                              'version line %s, LOADED 2 %s' % (ver, 'LOADED 2' in got))
+        tab(page, 'world')
         check('%s page errors' % mode, not errs, errs[:5])
         ctx.close()
     br.close()

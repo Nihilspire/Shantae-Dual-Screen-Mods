@@ -1,4 +1,99 @@
-# Shantae Dual 3DS (0.27-alpha)
+# Shantae Dual 3DS (0.28-alpha)
+
+0.28-alpha (Dec 17 2026): **the Link screen features Android's Dual gained since 0.60, and its FF button** (the user:
+"Bring LINK up to date, and the New 3ds port as well"): the quiet screen (Dual 0.65, the Dual Playbook's 05), the shop
+card (Dual 0.66), the end card's date beside the signature field (Dual 0.65), the app tour of the Link screen (Dual 0.62,
+the Playbook's 14) and an FF button in the tab bar (Android's since Dual 0.26; the 3DS had only R held). All in
+linkscr.c, ported from link.js's Dual mode; main.c and linkhost.c only pass FF through. Not done (out of scope for this port): RetroAchievements, REWIND, the L3 combos and CONTROLLER BUTTONS, crash
+reports, IMPORT / EXPORT SAVE.
+- **Quiet screen** (link.js `quietTick`, `quietHeld`, `drawQuiet`, `buildLogo`): while the game shows its own screens the
+  Link screen shows only Shantae's logo, rebuilt from the ROM's title screen (SHANTAE-RAM.md "Title screen": 119 x 40, 1887
+  px of ink), at 2x and half opacity, centred within a pixel (41, 80), on the night sky with the page's 24 twinkling stars,
+  and FF in its corner. Quiet: no hearts and not in play (the title, file select: at once), `$C39D` 1 (the intro), a scene
+  (`$CB70`), `$C3D5` 1 (an area change, a fade, the respawn; 2 is the Tinkertank's fight, which is played), talk (`$C39D`
+  5 off a town's street, world.js's room kind through `worldRoom`). Polled 10 times a second from `link_work` (`linkPoll`):
+  two polls start it, three end it; the end card wins at once. It replaces 0.1-0.27's "SHANTAE DUAL 3DS / START OR CONTINUE
+  A GAME" title screen. There's no gear on it, so a tap anywhere but FF opens the menu (PAUSED).
+- **Shop card** (link.js `shopTick`, `shopEntry`, `drawShop`, SHANTAE-RAM.md "Shops"): while a shop's list is up (the
+  script 1A:6C91-735F in a node: slot 9 in Scuttle Town, else 7; the table from `$CC8F`-`$CC92`, bank `$1F`, the cursor from
+  `$CC96`), in place of the quiet screen: the town's name and SHOP with the gem count on the frame's edge; the entry's icon at
+  3x in a box (red edge when it isn't worth buying), its name at 2x, the price ("5 FOR" and the gem sign), YOU HAVE n or YOU
+  HAVE IT ALREADY / YOU DON'T HAVE IT for gear (red when she has it), and in red NEED n MORE GEM(S), NO MORE WILL FIT or
+  ONLY n MORE WILL FIT; the game's whole description from the ROM, 37 letters a line; the shop's entries along the bottom,
+  the cursor's framed in gold, those not worth buying faint (35%). Icons: the inventory's from the ROM, gear pieces cut from
+  Shantae's figure (8-connected pieces; the boot keeps its biggest), Exit an arrow. Thanks! keeps the card (the node on the
+  game's text code, bank `$01`), Exit's "Come again!" doesn't. Taps as on the quiet screen.
+- **End card**: the signature field is 216 x 109 now (304 x 94 in 0.27, with the date on a line of its own above the rows),
+  and the date (white) and the clock (2x, gold) sit beside it at x 232, level with its middle, always in view. The saved
+  card ("SDH2") records the field's size, as before.
+- **App tour**: nine cards, each with a gold frame round the part it's about and the rest dimmed to 40%, the card in the
+  bigger room above or below the frame (link.js `tourPlace`; else beside it, else the middle): the tabs, SHANTAE's items,
+  the map's zoom (X1, X2, ALL) and drag, the map's side buttons and cards, the title bar's time and the night card,
+  PROGRESS's four views, the dance note, FF, the gear's menu. SKIP / BACK and NEXT / DONE; only they answer a tap while it
+  shows. It starts by itself after 3 s of play with nothing else up (the game's frame counter moving), once per install:
+  DONE or SKIP sets the seen mark, a byte in the settings file's padding (the file stays 68 bytes; older files read 0, so
+  an updated install shows it once). A boss fight, the dance list, the quiet screen, a shop or the end card hide it; it
+  comes back on the same step. Each step opens its page; the player's page and map card come back at the end. The menu's
+  PAUSED page has APP TOUR before QUIT (rows 40 px apart: RESUME, SAVE STATES, SETTINGS, APP TOUR, QUIT), which closes the
+  menu and starts it. STATS > RESET keeps the mark. The words are whole sentences, checked one by one against the code; FF's
+  names the button SETTINGS gives fast-forward (R).
+- **FF**: the tab bar's tabs are 80 px wide now (were 92), then the music note (246) and an FF cell (284) with the page's
+  glyph: a tap keeps fast-forward on (3x, no sound) until the next tap; it's lit (gold glyph on the selected colour) while
+  it's on or the fast-forward button is held. `link_ff()` is the latch; main.c ORs it into its R. Not saved. The end card
+  has no FF cell (SAVE is in that corner); R works there.
+- **Shared files**: built against Android 0.65's `native/gbcore.c/.h` (Dec 16): its REWIND hooks are empty here (no
+  `SD_REWIND`, no rewind.c), and a saved state's four fields an MBC5 cartridge never reads are written as zeros, so two
+  saves of one moment are byte-identical; older states load as before (states3ds.py). gbcore.o and wide.o are the only
+  shared objects rebuilt.
+- **linkhost** (tests): `INFO drew=... view=page|quiet|shop|card ff= page= tour= ...` after each drawing with `TEXT=1`
+  (`link_info`: the logo's box, the shop's entry and strip, the tour's step, frame, card and buttons), each tap's result,
+  a tap that asks for the menu opens it, `f:N` / `F:N` / `o:N` steps (FF latch, FF held, the tour), `TOUR=1` to let the
+  tour start by itself (without it, never: the older tests run long enough for it), `STANDIN=1` on the page too.
+- **Tested** (linkhost, against the Android page's rules and strings):
+  - `test/quiet3ds.py` 58 of 58: tests/quiettest.py's moments as driver states (title, file select, intro, scene, talk,
+    area change quiet; a street, the inventory, play the page), the credits' end card, all 8 boss fights the page (the
+    Tinkertank's with `$C3D5` 2), the debounce poll by poll, `$C3D5` 1 and 2, talk off a street; the logo (119 x 40, 1887
+    px, 7548 pixels at 2x, its box 41-278 x 80-159, the brightest channel at half), nothing else but stars and FF; FF the
+    only tap; a quick save's note; the tab bar's cells, FF on and off, lit while held; every tab tap including 0.27's
+    places; the end card's date and clock beside the field, rows, nothing over the field, SAVE.
+  - `test/shop3ds.py` 97 of 97: the five tables from the ROM; every entry of every shop (48) at shoptest.py's list states;
+    shoptest's CASES on Water Town's list (17 cards) and its two per-town cases (10): name, price, HAVE, warnings and their
+    colours, the whole description in 37-letter lines, the strip's cursor and not-worth-buying flags, everything inside the
+    frame and nothing over anything; the gold frame and the faint icon in the picture; taps; Thanks!, Come again!, the list
+    gone, a wrong bank or count; the counter (the page while she walks, quiet when she talks).
+  - `test/tour3ds.py` 44 of 44: when it starts (not before 3 s, not paused, not over a shop or a boss fight, never in
+    linkhost without TOUR=1), every step's page, frame, card (on the screen, clear of the frame, words whole and fitting,
+    count, buttons), the dimming, SKIP, BACK, DONE, other taps doing nothing, the night card back after it, hidden by the
+    quiet screen, a boss fight, the dance list and a shop and back after, the seen mark (one byte, 68-byte file, 0.27's
+    file reading 0, a bad value reading 0, RESET keeping it), the menu's rows, APP TOUR by tap and D-pad, QUIT a row lower.
+  - The old tests on the new linkhost: `states3ds.py` 39 of 39, `boss3ds.py` 37 of 37, `caravan3ds.py` 18 of 18. None of
+    their states shows the quiet screen or a shop (their views are play, boss fights and the caravan's areas).
+  - Every driver state in `/home/claude/work/st` (314) on SHANTAE, MAP and PROGRESS after 30 frames, 0.27's linkhost
+    against 0.28's, above the tab bar (942 views): 783 byte-identical; the other 159 are the quiet screen (150: 50 states:
+    20 in talk, the intro, scenes, an area change, the title, and 18 door states whose RAM reads like the title's, `$C39D`
+    `$39` with no hearts, which 0.27 showed as its "START OR CONTINUE A GAME" screen) and the end card (9, its new
+    layout). No page view changed.
+  - Azahar (New 3DS mode, `test/azahar_shot.sh`; each shot's bottom screen against linkhost's picture of the same view,
+    1:1 at (265, 239), as the share of pixels within 40 a channel): the release boots to the title's quiet screen (100%).
+    Test builds: from Water Town's list (`TEST_STATE`), the shop card with FF tapped on, its cell lit (99.8%), then a tap
+    at 233,144 opens PAUSED (99.5%); from d4.st, the tour starts by itself (card 1, 99.6%), a tap on FF does nothing while
+    it shows, and NEXT gives card 2 (99.8%); a new game on build_test.sh's default script: the quiet screen through the
+    title and file select, then the tour's first card by itself once she plays (its card and framed tab bar pixel for
+    pixel). The script's FF tap (frame 1200) came before the first shot, so the unlit card wasn't caught; without the FF
+    cell the shot matches it at 99.0%. A first run put the test state in `sdmc:/3ds/shantae-dual` (0.1-0.4's folder; the
+    app reads `sdmc:/3ds`), so it played from the title: a tap on its quiet screen opened PAUSED too (99.3%). Azahar's
+    "Update Available" box covered the bottom screen's lower right in every shot (0.27's too): azahar_shot.sh now moves it
+    off, unanswered. The card's files were put back as they were, except that the new-game run added its play time to
+    the settings file's STATS (`sdmc:/3ds/shantae-link.cfg`; no copy from before it).
+- **Not tested:** anything on a real 3DS (not on the SD card either). The shop card's and the tour's timing on the device.
+- **Where Android differs:** Android's pause menu has its own way in, so its quiet screen and shop card answer FF only; the
+  3DS's have no gear, so a tap anywhere else opens PAUSED. The 3DS's notes (QUICK SAVED, LOADED SLOT n) show on its quiet
+  screen's top line; Android shows its notes on the game screen. Android dims the Link screen under its pause menu; the
+  3DS's menu replaces it, as before. Android 0.65's FAST FORWARD key toggles; the 3DS's R is still held, and the FF cell is
+  the toggle. The tour's steps are the 3DS's own (no OPTIONS tab; the gear's PAUSED menu; the hold button by name). The
+  shop card has the 3DS frame (its title on the edge) and one layout for 320 x 240; Android's fits any pane. Known limits
+  shared with Android: talk on a town's street isn't quiet (`$C39D` 5 there is walking too), and a transformation shows
+  the logo for about a second.
 
 0.27-alpha (Nov 30 2026): **EMPTY on an empty slot's date line too** (the user: "Yes, build 0.27"). 12-save-states.md's card
 shows "the date and time ..., or EMPTY" as well as "a dim frame with EMPTY", and Android's Dual 0.60 shows both; 0.26 had
@@ -543,6 +638,7 @@ Status (Nov 1 2026):
 | `linkscr.c/.h` | The Link screen in C: SHANTAE page, PROGRESS page, dance list on Select, tabs |
 | `slots.c/.h` | The save state files (0.26): slots 1-4 with their pictures and times, the quick state (no 3DS code) |
 | `linkhost.c` | Desktop test: loads the ROM + a driver state in the desktop core and writes the Link screen as a PPM |
+| `test/*.py` | linkhost tests: `states3ds`, `boss3ds`, `caravan3ds`; 0.28: `quiet3ds`, `shop3ds`, `tour3ds` (with `lhkit.py`, reading linkhost's strings and INFO lines) |
 | `Makefile` | devkitARM build -> `out/ctr/Shantae Dual 3DS.3dsx` (icon from the Android launcher icon) |
 
 `main.c` in detail:
@@ -552,7 +648,7 @@ Status (Nov 1 2026):
 | Bottom screen | Link screen, redrawn 6 times a second |
 | Sound | NDSP, silent if the DSP firmware dump is missing |
 | Battery save | Written every ~10 s when it changed (by a worker thread since 0.19) and on exit |
-| Fast-forward | R held, 3x, no sound (R, A, B, Start, Select: changeable in the menu's SETTINGS) |
+| Fast-forward | R held, 3x, no sound (R, A, B, Start, Select: changeable in the menu's SETTINGS); 0.28: or the Link screen's FF cell, on until tapped again |
 | Moving | D-pad, and the Circle Pad unless SETTINGS > CIRCLE PAD is off (0.19) |
 | States | The gear's SAVE STATES page: slots 1-4 with pictures, SAVE and LOAD asking by a second press (0.26). L+X / L+Y: the quick state, `shantae.stq` (slot 1 before 0.26) |
 | Quit | Start+Select saves and quits |
@@ -565,6 +661,10 @@ The Link screen, in detail:
 | PROGRESS | Completion % and counts, the same numbers as the Dual app |
 | MAP | The map with its cards (0.10). In a boss fight, the boss's health instead (0.23) |
 | Dance list | Pops up on Select in play for ~5 s, closes on a tap |
+| Quiet screen (0.28) | The logo from the ROM while the game shows its own screens (title, file select, intro, scenes, talk, area changes); a tap anywhere but FF opens the menu |
+| Shop card (0.28) | While a shop's list is up: the cursor's entry (icon, name, price, how many she has, warnings, the game's description) and the shop's entries |
+| App tour (0.28) | Nine cards over the page, once by itself after 3 s of play, again from the menu's APP TOUR |
+| Tab bar | SHANTAE, MAP, PROGRESS (80 px each), the music note (the dance list), FF (0.28: fast-forward on and off) |
 
 ## Build and test
 ```
@@ -579,13 +679,33 @@ the last frame as `T x y |text|`, for tests that check words without pictures (`
 `test/states3ds.py`: the menu's steps are in linkhost.c's header). `STANDIN=1` draws the menu with gradient pictures and
 bars for words, nothing from the ROM: those pictures can be shared.
 
+0.28 adds, with `TEXT=1`, an `INFO drew=0|1 view=page|quiet|shop|card ...` line after each drawing (`link_info()`: the
+quiet logo's box, the shop's entry, lines and strip, the tour's step, frame, card and buttons, the seen mark); an
+unchanged screen isn't drawn again, so a test reads the last drawing with `drew=1`. Steps `f:N` (the FF latch:
+link_ff(N)), `F:N` (FF's button held, 0 or 1), `o:N` (link_tour(N): 0 ends, 1 starts); a tap prints `tap X,Y -> R` and
+opens the menu when the Link screen asks for it (the quiet screen and the shop card). The tour never starts by itself in
+linkhost unless `TOUR=1` (the older tests run long enough for it). `PREFS=file` loads a settings file and writes it back.
+`STANDIN=1` puts the bars over the page's words too, but the page keeps the ROM's icons, logo and map: crop to the app's
+own parts before sharing. `test/lhkit.py` runs linkhost and parses its output for `test/quiet3ds.py`, `test/shop3ds.py`
+and `test/tour3ds.py`:
+```
+python3 native/ctr/test/quiet3ds.py /home/claude/work/ctr/w28/linkhost      # 58 checks; makes its states on the driver
+python3 native/ctr/test/shop3ds.py  /home/claude/work/ctr/w28/linkhost      # 97; tests/shoptest.py's list states
+python3 native/ctr/test/tour3ds.py  /home/claude/work/ctr/w28/linkhost      # 44; needs 0.27's linkhost for its old file
+```
+Azahar (`test/azahar_shot.sh`): the app reads its files, and a test build's `TEST_STATE`, from the ROM's folder, which on
+Azahar's card is `sdmc:/3ds` (the copy in `sdmc:/3ds/shantae-dual` is 0.1-0.4's place, read only when `sdmc:/3ds` has
+no ROM). The bottom screen is at (265, 239) in the shots, 1:1.
+
 ## Compared with the Android app (alpha)
-- **Same:** the emulation core, NO SLOWDOWN (New 3DS), battery save, fast-forward, a save state, equipping by touch,
-  the dance list, completion counts.
+- **Same:** the emulation core, NO SLOWDOWN (New 3DS), battery save, fast-forward (held, and since 0.28 the Link
+  screen's FF toggle), save states (the Dual Playbook's menu, 0.26), equipping by touch, the dance list, completion
+  counts, and since 0.28 the quiet screen, the shop card, the end card's date beside the field and the Link screen's app
+  tour (with the differences in the 0.28-alpha notes above).
 - **Not yet:**
   - rooms remembered across restarts (the map, zoom, drag and map cards are in)
-  - a launcher with the title music, an FF toggle (fast-forward is hold-only), turbo buttons, playtest codes and the
-    room warp, the 3D view, the display and GBA MODE settings (story, stats, the ending card, a borders setting and 3
-    state slots came in 0.9-alpha; map cards, boss bars and key rebinding in 0.10; ROM icons, Shantae, auto dance and
-    monsters in 0.14)
+  - a launcher with the title music, turbo buttons, playtest codes and the room warp, the 3D view, the display and GBA
+    MODE settings (story, stats, the ending card, a borders setting and 3 state slots came in 0.9-alpha; map cards, boss
+    bars and key rebinding in 0.10; ROM icons, Shantae, auto dance and monsters in 0.14)
+  - Android 0.61-0.65's RetroAchievements, REWIND, CONTROLLER BUTTONS' L3 combos, crash reports and IMPORT / EXPORT SAVE
 - **Not at all:** Android screen modes (split, hinge, overlay), the touch-pad overlay, the WebView menus.

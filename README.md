@@ -77,7 +77,13 @@ See [Releases](../../releases). What changed in each version: [CHANGELOG.md](CHA
     and play stats.
   - Day and night: a countdown to dusk or dawn, and a night card (double enemy health, fireflies come out, the Zombie
     Caravan only at night).
-  - Boss bars for Risky Boots and the Tinker ship, and an ending card with your run's stats to sign with your finger.
+  - Boss health on the MAP tab in every boss fight, and an ending card with your run's stats to sign with your finger.
+  - Shop helper: while a shop's list is up, the item under the cursor with its icon, price, how many you have, the
+    game's own description, and what stops a buy (too few gems, no more will fit, gear you already have).
+  - Quiet screen: during scenes, talk, room changes and on the title, the game's logo, dimmed, with only the FF button.
+    While the game is paused the Link screen keeps its last view, dimmed.
+  - App tours: the first time you play, a short tour shows what each part of the Link screen does; APP TOUR in OPTIONS
+    shows it again.
 - **Save states:** 4 slots with screenshots (3 on the 3DS), plus quick save/load, an auto state on exit, and the
   game's own battery save.
 - **RetroAchievements** (Shantae Dual on Android, softcore only): off until you switch it on in SETTINGS >
@@ -92,8 +98,17 @@ See [Releases](../../releases). What changed in each version: [CHANGELOG.md](CHA
     screen in over it.
   - 16:9 borders themed from the area's own tiles, changing with day and night, with hearts, gems, lives and the
     clock in them (when WIDE VIEW isn't filling the sides).
-- **Controls:** Touch pad support and controller support with rebinding, turbo and fast-forward (also a button on the
-  Link screen). Default hotkeys: R1 fast-forward, L1 Link panel, L2 / R2 quick save / load, X / Y turbo B / A.
+- **Controls:** Touch pad support (shown while no controller is connected) and controller support with rebinding,
+  turbo and fast-forward (also a button on the Link screen). Default hotkeys: R1 fast-forward on or off, L1 Link panel,
+  L2 / R2 quick save / load, Y / X (the left and top face buttons) turbo B / A. Combos with L3 held: L1 / L2 save / load
+  slot 1, R1 fast-forward, X held rewinds.
+- **Rewind** (Shantae Dual on Android): hold L3 and X, or a key of your own, to step the game back; on by default in
+  SETTINGS > GAMEPLAY. The game's own save is never undone.
+- **Saves in and out:** SETTINGS > SYSTEM > IMPORT SAVE and EXPORT SAVE take or give the game's battery save as an
+  `.srm` file (RetroArch's too, compressed or not). A file is only taken if the game would take it, and the old save and
+  states are kept aside first.
+- **Crash reports:** if the app closes by itself, the next start writes a report of what went wrong and offers to save it
+  next to your ROM.
 - **NO SLOWDOWN:** the emulator's overclock (memory accesses at half their cycles), on by default.
 - **ALL SPRITES:** draws sprites past the Game Boy's 10 per line, so the Risky Boots fights don't flicker.
 - **GBA MODE:** the game's own "GBA ENHANCED" colours and the Tinkerbat transformation.
@@ -109,6 +124,14 @@ See [Releases](../../releases). What changed in each version: [CHANGELOG.md](CHA
 - **Shantae Link (RetroArch):** the Link screen for Shantae running in RetroArch on the same device, over RetroArch's
   network commands: equip items, open RetroArch's menu, fast-forward, and save or load RetroArch's state slots. Not
   in it: WIDE VIEW and auto dance, which need the emulator. See [linkapp/README.md](linkapp/README.md).
+
+## If the app closes by itself
+Shantae Dual on Android (0.65 and later) writes down what went wrong. Start it again: a box says "Shantae Dual closed
+unexpectedly" and why. **Save next to ROM** opens Android's folder picker at your ROM's folder; pick it, and that
+report and any later ones are saved there by themselves as `Shantae Dual crash <date> <time>.txt`. If you chose **Not
+now**, the report is still in `Android/data/com.jack.shantaedual/files/reports` (the newest 10 are kept). Send that
+file with your bug report. It holds the app's steps, the device and its screens, the app's settings and the error, and
+never your RetroAchievements login. Nothing is sent anywhere by the app.
 
 ## Source layout
 | Path | |
@@ -149,16 +172,16 @@ If you do use parts of it in your project, please credit me as a "playtester".
 The release builds include:
 - **libretro-gambatte** (GPL-2.0), github.com/libretro/gambatte-libretro, commit `77f2567`, with
   `native/gambatte-dual.patch` (the NO SLOWDOWN overclock, ALL SPRITES, side-effect-free memory reads, CGB palette
-  access, the hook WIDE VIEW reads the game's draw list through, a write/opcode tracer for desktop builds).
+  access, the hook WIDE VIEW reads the game's draw list through, a write/opcode tracer for desktop builds). Its
+  licence text ships in the Dual APK.
 - **WIDE VIEW's drawing** in `native/wide.c` is adapted from the Shantae recomp's expanded view,
   github.com/vibecodekun/shantaerecomp, under the **PolyForm Noncommercial License 1.0.0**: Shantae Dual stays
   noncommercial. Its licence text ships in the Dual APK and beside the 3DS files.
 - **compiler-rt builtins** (Apache-2.0 with LLVM exception), github.com/llvm/llvm-project, unmodified (Dual APK), and
   **libc++** 18.1.8's headers (same licence), used headers-only.
 - **rcheevos** 12.3.0 (MIT), github.com/RetroAchievements/rcheevos, unmodified, in `native/rcheevos` (Dual APK, for
-  RetroAchievements). Its licence text ships in the Dual APK. The glue in `native/ra.c` follows Portrait of Ruin Dual's,
-  itself after upstream SeedlessDS's `ra_client.c` (GPL-3.0-or-later). This app isn't affiliated with
-  RetroAchievements.org.
+  RetroAchievements). Its licence text ships in the Dual APK. The glue (`native/ra.c`, `ra.h` and `rajni.c`) is this
+  project's own code, written from rcheevos' API. This app isn't affiliated with RetroAchievements.org.
 - **libctru** (zlib), github.com/devkitPro, unmodified, and **newlib** (BSD-style licences), the C library as built by
   devkitARM (3DS).
 

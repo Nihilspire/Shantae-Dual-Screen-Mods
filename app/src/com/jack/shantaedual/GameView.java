@@ -103,7 +103,10 @@ final class GameView extends View {
             src.set(0, 0, f.getWidth(), f.getHeight());
             layoutGame(f.getWidth(), f.getHeight());
             float px = dst.height() / f.getHeight();
-            gamePx = px;
+            // The cards' game pixel (0.64): STRETCH in a view taller than 10:9 squeezes the picture sideways, so there it's
+            // the narrower of the picture's two scales (by its rows alone an upright phone's view was 65 game pixels wide,
+            // 5 letters a line). Then every view is 160 game pixels wide or more. (Bezels never draw under STRETCH.)
+            gamePx = aspect.equals("stretch") ? Math.min(px, dst.width() / f.getWidth()) : px;
             drawBezels(c, px);
             c.drawBitmap(f, src, dst, pix);
         }
@@ -114,14 +117,16 @@ final class GameView extends View {
 
     // RetroAchievements' cards (0.61; Dual Playbook 13, Wario Land 2 Dual 0.14's): an unlock, the set loaded, offline and
     // back, one at a time for CARD_MS, at the top of the picture (Shantae's hearts and gems are at its foot): the launcher's
-    // night, see-through, with a thin gold edge, the heading in lilac capitals, the title in the menus' yellow (two lines at
-    // most), the description in white (three), in the game's own letters (Ra.plain: what the font has; it has lower case,
-    // so RA's words keep theirs). RA's badge, or the game's icon, at the card's left, 32 game pixels (RA's are 64), drawn
-    // smooth. Sizes in game pixels. As wide as 236 of them where the view has the room, so on a 160-wide picture (WIDE VIEW
-    // off) it reaches over the borders rather than cutting RA's words to 13 letters a line.
+    // night, see-through, with a thin gold edge, the heading in lilac capitals (two lines at most beside the picture, 0.64),
+    // the title in the menus' yellow (two), the description in white (three), in the game's own letters (Ra.plain: what
+    // the font has; it has lower case, so RA's words keep theirs). RA's badge, or the game's icon, at the card's left, 32
+    // game pixels (RA's are 64), drawn smooth. Sizes in game pixels. As wide as 236 of them where the view has the room,
+    // so on a 160-wide picture (WIDE VIEW off) it reaches over the borders rather than cutting RA's words to 13 letters a
+    // line. CardLayout lays it out (where a heading goes on narrower screens: its notes).
     static final long CARD_MS = 4500;
     private final java.util.ArrayDeque<String[]> cards = new java.util.ArrayDeque<String[]>();
     private String[] card;
+    private CardLayout cardLayout;   // the card showing, for the view's width now (made again if that changes)
     private long cardUntil;
     private float gamePx = 1;
     private final Paint cardEdge = new Paint();
@@ -132,9 +137,9 @@ final class GameView extends View {
 
     /** Any thread. At most 8 wait; more are dropped. image: a kept picture's path (Ra.imagePath), or null. */
     void showCard(String head, String title, String desc, String image) {
+        String[] t = CardLayout.texts(head, title, desc);
         synchronized (cards) {
-            if (cards.size() < 8) cards.add(new String[] { Ra.plain(head).toUpperCase(java.util.Locale.ROOT),
-                    Ra.plain(title), Ra.plain(desc), image });
+            if (cards.size() < 8) cards.add(new String[] { t[0], t[1], t[2], image });
         }
         postInvalidate();
     }
@@ -144,30 +149,8 @@ final class GameView extends View {
     private void dropCards() {
         synchronized (cards) { cards.clear(); }
         card = null;
+        cardLayout = null;
         cardUntil = 0;
-    }
-
-    /** Words to lines of at most n letters (a longer word is cut), at most max lines, the last ending "..." if cut. */
-    static java.util.List<String> wrapCols(String s, int n, int max) {
-        java.util.List<String> out = new java.util.ArrayList<String>();
-        String line = "";
-        for (String w : s.trim().split(" ")) {
-            if (w.isEmpty()) continue;
-            while (w.length() > n) { if (!line.isEmpty()) { out.add(line); line = ""; } out.add(w.substring(0, n)); w = w.substring(n); }
-            String t = line.isEmpty() ? w : line + " " + w;
-            if (t.length() <= n) { line = t; continue; }
-            out.add(line);
-            line = w;
-        }
-        if (!line.isEmpty()) out.add(line);
-        if (out.size() > max) {
-            java.util.List<String> cut = new java.util.ArrayList<String>(out.subList(0, max));
-            String last = cut.get(max - 1);
-            if (last.length() + 3 > n) last = last.substring(0, Math.max(0, n - 3)).trim();
-            cut.set(max - 1, last + "...");
-            return cut;
-        }
-        return out;
     }
 
     private void drawCard(Canvas c) {
@@ -175,6 +158,7 @@ final class GameView extends View {
         if (card == null || now >= cardUntil) {
             synchronized (cards) { card = cards.poll(); }
             if (cardImg != null) { cardImg.recycle(); cardImg = null; }
+            cardLayout = null;
             if (card == null) return;
             cardUntil = now + CARD_MS;
             if (card[3] != null) {   // decoded once per card; a file that won't decode: no picture
@@ -184,27 +168,28 @@ final class GameView extends View {
         postInvalidateDelayed(cardUntil - now + 20);   // gone (or the next one up) even while no frame comes
         if (gfx == null || !gfx.ready() || dst.height() <= 0) return;
         float px = gamePx;                               // one game pixel
-        float w = Math.min(getWidth() - 8 * px, 236 * px), pad = 5 * px, step = 9 * px;
-        float img = cardImg != null ? 32 * px : 0, gap = cardImg != null ? 5 * px : 0;
-        int cols = Math.max(8, (int) ((w - 2 * pad - img - gap) / (8 * px)));
-        java.util.List<String> head = wrapCols(card[0], cols, 1), title = wrapCols(card[1], cols, 2), desc = wrapCols(card[2], cols, 3);
-        float th = (head.size() + title.size() + desc.size()) * step - px;
-        float h = 2 * pad + Math.max(th, img);
+        float viewW = getWidth() / px;                   // the view's width in game pixels (160 or more: onDraw)
+        CardLayout L = cardLayout;
+        if (L == null || L.viewW != viewW) L = cardLayout = new CardLayout(card[0], card[1], card[2], cardImg != null, viewW);
+        float w = L.w * px, h = L.h * px, step = CardLayout.STEP * px;
+        float m = Math.min(CardLayout.MARGIN * px, (getWidth() - w) / 2f);   // a card widened for its heading: even margins
         float left = (dst.left + dst.right) / 2f - w / 2f, top = dst.top + 4 * px;
-        left = Math.max(4 * px, Math.min(left, getWidth() - 4 * px - w));
+        left = Math.max(m, Math.min(left, getWidth() - m - w));
         fill.setColor(0xE0180A28);
         c.drawRect(left, top, left + w, top + h, fill);
         cardEdge.setColor(0xFFF8C048);
         cardEdge.setStrokeWidth(Math.max(1f, px));
         c.drawRect(left + px / 2, top + px / 2, left + w - px / 2, top + h - px / 2, cardEdge);
         if (cardImg != null) {
-            cardImgAt.set(left + pad, top + pad, left + pad + img, top + pad + img);
+            float ix = left + CardLayout.PAD * px, iy = top + L.imgY * px, side = CardLayout.IMG * px;
+            cardImgAt.set(ix, iy, ix + side, iy + side);
             c.drawBitmap(cardImg, null, cardImgAt, cardImgPaint);
         }
-        float x = left + pad + img + gap, y = top + pad;
-        for (String s : head) { gfx.text(c, s, x, y, px, 0xFFB070E8); y += step; }
-        for (String s : title) { gfx.text(c, s, x, y, px, 0xFFF8E070); y += step; }
-        for (String s : desc) { gfx.text(c, s, x, y, px, 0xFFF8F0E0); y += step; }
+        float x = left + L.headX * px, y = top + CardLayout.PAD * px;
+        for (String s : L.headLines) { gfx.text(c, s, x, y, px, 0xFFB070E8); y += step; }
+        x = left + L.textX * px;
+        for (String s : L.titleLines) { gfx.text(c, s, x, y, px, 0xFFF8E070); y += step; }
+        for (String s : L.descLines) { gfx.text(c, s, x, y, px, 0xFFF8F0E0); y += step; }
     }
 
     private void drawStats(Canvas c) {

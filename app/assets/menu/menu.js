@@ -36,9 +36,15 @@
   window.onAssets = function () { refreshInfo(); build(); draw(); music(); };
   window.onExtract = function (p) { info.extractPct = p; draw(); };
   window.refresh = function () { refreshInfo(); if (page === 'ach') loadAch(); build(); draw(); music(); };   // 0.61: the list read again
-  window.show = function (mode) { refreshInfo(); page = 'main'; sel = 0; scroll = 0; confirm = null; thumbs = {}; arm = null; stMsg = ''; build(); draw(); music(); };
+  window.show = function (mode) { refreshInfo(); page = 'main'; sel = 0; scroll = 0; confirm = null; thumbs = {}; arm = null; stMsg = ''; tourBinds = null; build(); draw(); music(); };
   window.toast = function (m) { toastMsg = m; toastT = tick + 40; draw(); };
-  window.onRebind = function () { waiting = -1; loadBinds(); build(); draw(); };
+  // CONTROLLER BUTTONS (0.65, River King Dual 0.23's): the row changed; -1 cancelled (BACK); -2 refused (a combo's key the
+  // same as the COMBO KEY)
+  window.onRebind = function (i) {
+    waiting = -1; loadBinds(); build();
+    if (i === -1) toast('NOT CHANGED'); else if (i === -2) toast('NO: THAT IS THE COMBO KEY');
+    draw();
+  };
 
   function resize() {
     var r = innerWidth / Math.max(1, innerHeight);
@@ -64,22 +70,31 @@
     var backRow = function () { rows.push({ label: 'BACK', fn: back }); };
     if (page === 'main') {
       var pause = info.mode === 'pause';
+      // The standard rows (0.65, Dual Playbook 05 "Launcher and pause": Portrait of Ruin Dual 0.35's, which the user made the
+      // standard on Dec 9; River King Dual 0.23's in this look). In play: RESUME, the Link row, SAVE STATES, ACHIEVEMENTS,
+      // SETTINGS, RESET (asks), QUIT TO TITLE. The launcher: CONTINUE (when there's a place to go back to), START GAME (dim
+      // until there's a ROM), SAVE STATES (dim while no slot is saved: it can only load here), ACHIEVEMENTS, CHANGE ROM or
+      // PICK ROM (the cursor starts there before there's a ROM), SETTINGS, EXIT. 0.60-0.64: NEW GAME or START, LOAD STATE,
+      // SELECT ROM.
       if (pause) {
         rows.push({ label: 'RESUME', fn: function () { H0.resume(); } });
+        // LINK PANEL where Link slides in over the game (SINGLE SCREEN), LINK SCREEN where it covers it; neither while it shows
+        if (!info.linkShown) rows.push({ label: s.layout === 'single' ? 'LINK PANEL' : 'LINK SCREEN', fn: function () { H0.showLink(true); } });
         rows.push({ label: 'SAVE STATES', fn: function () { go('states'); } });     // 0.60: one page, SAVE and LOAD on each card
         if (raSet()) rows.push({ label: 'ACHIEVEMENTS', fn: openAch });                // 0.61: while a set is loaded
-        if (!info.linkShown) rows.push({ label: 'LINK SCREEN', fn: function () { H0.showLink(true); } });
         rows.push({ label: 'SETTINGS', fn: function () { go('settings'); } });
         rows.push({ label: 'RESET', fn: function () { ask('RESET THE GAME?', function () { H0.reset(); }); } });
         rows.push({ label: 'QUIT TO TITLE', fn: function () { H0.quit(); } });
       } else {
+        var saved = (info.slots || []).some(function (q) { return q.time; });
         if (rom.present && info.auto) rows.push({ label: 'CONTINUE', fn: function () { H0.start(true); } });
-        if (rom.present) rows.push({ label: info.auto ? 'NEW GAME' : 'START', fn: function () {
-          if (info.auto) ask('START OVER? CONTINUE DATA STAYS', function () { H0.start(false); }); else H0.start(false);
+        rows.push({ label: 'START GAME', dim: !rom.present, fn: function () {
+          // River King Dual 0.25's words: 'START OVER? CONTINUE DATA STAYS' read as the opposite, and was cut on 256 wide
+          if (info.auto) ask('LOSE CONTINUE\'S PLACE?', function () { H0.start(false); }); else H0.start(false);
         } });
-        if (rom.present) rows.push({ label: 'LOAD STATE', fn: function () { go('states'); } });    // the same page, SAVE dim
-        else rows.push({ label: 'SELECT ROM', fn: function () { H0.pickRom(); } });
+        rows.push({ label: 'SAVE STATES', dim: !rom.present || !saved, fn: function () { go('states'); } });   // the pause menu's page, SAVE dim
         if (rom.present && raSet()) rows.push({ label: 'ACHIEVEMENTS', fn: openAch });  // 0.61: the set stays after a game
+        rows.push({ label: rom.present ? 'CHANGE ROM' : 'PICK ROM', first: !rom.present, fn: function () { H0.pickRom(); } });
         rows.push({ label: 'SETTINGS', fn: function () { go('settings'); } });
         rows.push({ label: 'EXIT', fn: function () { H0.exit(); } });
       }
@@ -143,6 +158,8 @@
       backRow();
     } else if (page === 'controls') {
       if (!info.linux) opt('TOUCH PAD', String(s.touch || 'auto').toUpperCase(), function (d) { cycle('touch', ['auto', 'on', 'off'], d); });
+      // which way AUTO went right now (0.65, Dual Playbook 05 "Touch pad"): it follows a controller connecting or leaving
+      if (!info.linux && (s.touch || 'auto') === 'auto') rows.push({ head: info.controller ? 'CONTROLLER ON: PAD HIDDEN' : 'NO CONTROLLER: PAD SHOWN', note: true });
       if (!info.linux) opt('PAD OPACITY', (s.padOpacity || 70) + '%', function (d) {
         var v = (s.padOpacity || 70) + 10 * (d || 1); if (v > 100) v = 20; if (v < 20) v = 100; set('padOpacity', v); });
       rows.push({ label: 'CONTROLLER BUTTONS', value: '>', fn: function () { loadBinds(); go('buttons'); } });
@@ -165,10 +182,16 @@
         if (info.mode === 'pause') toast('TAKES EFFECT AFTER RESET');
       });
       rows.push({ head: 'GBA: BRIGHTER + TINKERBAT', note: true });
+      // REWIND (0.65, native/rewind.c; on by default, Dual Playbook 05 "Combos"): held by its combo or its own key under
+      // CONTROLLER BUTTONS. Not in the recomp alpha (info.rewindOk false there).
+      if (info.rewindOk) {
+        opt('REWIND', onoff(s.rewind !== false), function () { set('rewind', !(s.rewind !== false)); });
+        if (s.rewind !== false) rows.push({ head: rewindKeys(), note: true });       // which keys hold it, as bound now
+      }
       if (s.devUnlock) sub('PLAYTEST CODES', 'dev');
       backRow();
     } else if (page === 'system') {
-      rows.push({ label: rom.present ? 'CHANGE ROM' : 'SELECT ROM', value: '>', fn: function () { H0.pickRom(); } });
+      rows.push({ label: rom.present ? 'CHANGE ROM' : 'PICK ROM', value: '>', fn: function () { H0.pickRom(); } });
       opt('SKIP LAUNCHER', onoff(s.skipLauncher), function () { set('skipLauncher', !s.skipLauncher); });
       if (info.assets || info.extracting) {
         rows.push({ label: 'RECORD TITLE MUSIC', value: 'GO', fn: function () {
@@ -176,9 +199,28 @@
           ask('RECORD IT AGAIN?', function () { H0.extractAgain(); });
         } });
       }
+      // 0.65 (Dual Playbook 16, Wario Land 2 Dual 0.20's rows): the game's battery save in and out, RetroArch's .srm and
+      // other emulators'. IMPORT from the launcher only, since a running game writes its own save over a new one; the file
+      // must hold a game the game's own file check takes (SaveFile.gameFiles). Not in the recomp alpha, which keeps its
+      // save its own way.
+      if (!info.recomp && H0.importSave) {
+        rows.push({ label: 'IMPORT SAVE', value: '>', fn: function () {
+          if (info.mode === 'pause') { toast('QUIT TO TITLE FIRST'); return; }
+          H0.importSave();
+        } });
+        rows.push({ label: 'EXPORT SAVE', value: '>', fn: function () { H0.exportSave(); } });
+      }
       // the launcher's tour again (0.62), from the launcher only: it is about the launcher's rows
-      if (info.mode !== 'pause') rows.push({ label: 'APP TOUR', value: 'GO', fn: function () { stack = []; page = 'main'; sel = 0; scroll = 0; tourAt = 0; tourAsked = true; } });
+      if (info.mode !== 'pause') rows.push({ label: 'APP TOUR', value: 'GO', fn: function () { stack = []; page = 'main'; sel = 0; scroll = 0; tourAt = 0; tourAsked = true; tourBinds = null; } });
       rows.push({ head: 'SHANTAE DUAL ' + (info.version || ''), note: true });
+      // 0.65: the code that isn't ours, and its licence (the texts are in the APK under assets/licenses)
+      rows.push({ head: info.recomp ? 'SHANTAE RECOMP (ALPHA)' : 'GAMBATTE (GPL V2)', note: true });
+      rows.push({ head: 'RCHEEVOS (MIT)', note: true });
+      rows.push({ head: 'WIDE VIEW: POLYFORM NC 1.0', note: true });      // wide.c, ported from the recomp
+      rows.push({ head: 'TEXTS: ASSETS/LICENSES', note: true });
+      // the phone or handheld and its screen: the launcher's foot until 0.64 (River King Dual's UI review moved it here)
+      var sc = info.screens || {};
+      if (sc.size) rows.push({ head: (String(sc.model || '').toUpperCase().substr(0, 14) + ' ' + sc.size).trim(), note: true });
       backRow();
     } else if (page === 'dev') {
       rows.push({ head: 'CHEATS FOR TESTING', note: true });
@@ -206,32 +248,67 @@
       });
       backRow();
     } else if (page === 'buttons') {
+      // every function, then COMBOS: the COMBO KEY and each combo as 'L3 & L1' (0.65, River King Dual 0.23's page; Dual
+      // Playbook 05 'Remapping', 'Combos'). i is the app's row (Keymap), which the heading doesn't count; wait marks the row
+      // waiting for its key. 0.1-0.64 joined a row's keys with a space and showed '-' for none.
+      var ck = '';
       binds.forEach(function (b, i) {
-        rows.push({ label: b.name, value: waiting === i ? 'PRESS A BUTTON' : (b.keys.length ? b.keys.join(' ') : '-'), fn: function () {
+        if (b.head) { rows.push({ head: b.head }); ck = (b.keys || [])[0] || ''; }
+        var combo = !!ck && !b.head;
+        rows.push({ label: b.name, wait: waiting === i, value: waiting === i ? 'PRESS A BUTTON' : (b.keys.length ? b.keys.join(' / ') : 'NONE'), fn: function () {
           waiting = i; H0.rebind(i); build();
+          toastT = 0;                         // an earlier row's NOT CHANGED is over
+          // a long COMBO KEY name (a keyboard's RIGHT SHIFT) would run the toast off a narrow screen: the row says PRESS A BUTTON anyway
+          var m = 'PRESS A BUTTON TO GO WITH ' + ck;
+          if (combo) toast(m.length * 8 + 24 <= W ? m : 'PRESS A BUTTON'); else if (b.head) toast('PRESS THE NEW COMBO KEY');
         } });
       });
       rows.push({ label: 'RESET TO DEFAULT', fn: function () { H0.resetBinds(); loadBinds(); build(); toast('DEFAULTS RESTORED'); } });
       backRow();
     }
-    var first = firstSelectable(); if (sel < first || sel >= rows.length || rows[sel].head) sel = first;
+    // a heading, or a dim row on the main page (START GAME before there's a ROM), is never where the cursor stays
+    if (sel < 0 || sel >= rows.length || rows[sel].head || (rows[sel].dim && page === 'main')) sel = firstSelectable();
   }
   function loadBinds() { try { binds = JSON.parse(H0.binds()); } catch (e) { binds = []; } }
-  function firstSelectable() { for (var i = 0; i < rows.length; i++) if (!rows[i].head) return i; return 0; }
+  /** Where the cursor starts: a row marked first (PICK ROM before there's a ROM), else the first that can be picked. Headings
+   *  and dim rows (START GAME with no ROM) are passed over. */
+  function firstSelectable() {
+    for (var i = 0; i < rows.length; i++) if (rows[i].first && !rows[i].dim && !rows[i].head) return i;
+    for (i = 0; i < rows.length; i++) if (!rows[i].head && !rows[i].dim) return i;
+    return 0;
+  }
+  /** GAMEPLAY's line under REWIND (0.65): the keys that hold it as bound now, its own (none at first) and its combo
+   *  ('L3 & X'), in at most 28 letters. */
+  function rewindKeys() {
+    loadBinds();
+    var keys = [], past = false;
+    binds.forEach(function (b) { if (b.head) past = true; else if (b.name === 'REWIND') keys = past ? keys.concat(b.keys || []) : (b.keys || []).concat(keys); });
+    var fit = function (t) { return t.length <= 28 ? t : ''; };
+    if (!keys.length) return 'NO KEY: SEE CONTROLS';
+    return fit('HOLD ' + keys.join(' OR ') + ' TO REWIND') || fit('HOLD ' + keys[keys.length - 1] + ' TO REWIND') || 'HOLD ITS KEY TO REWIND';
+  }
   var stack = [];
   function go(p) {
     stack.push([page, sel]); page = p; sel = 0; scroll = 0; refreshInfo(); build();
     if (p === 'states') { arm = null; stMsg = ''; focus = firstFocus(); }
   }
   function back() {
-    if (waiting >= 0) { waiting = -1; H0.cancelRebind(); build(); return; }
-    if (confirm) { confirm = null; return; }
+    if (waiting >= 0) { waiting = -1; H0.cancelRebind(); build(); toast('NOT CHANGED'); return; }
+    if (confirm) { confirmNo(); return; }
     if (page === 'states' && arm) { arm = null; return; }                 // with a button armed, BACK (B or the button) only disarms
     if (page === 'states') stMsg = '';
     if (!stack.length) { if (info.mode === 'pause') H0.resume(); return; }
     var s = stack.pop(); page = s[0]; sel = s[1]; refreshInfo(); build();
   }
-  function ask(q, fn) { confirm = { q: q, fn: fn, sel: 1 }; }
+  function ask(q, fn, no) { confirm = { q: q, fn: fn, no: no, sel: 1 }; }      // no: what NO, B and BACK do too (0.65)
+  // 0.65 (Dual Playbook 16): the picked save holds a game the game takes (MainActivity.importPicked); replacing the
+  // player's needs their yes. NO first, as every ask here.
+  window.importAsk = function () {
+    refreshInfo(); build();
+    ask('REPLACE SAVE AND STATES?', function () { H0.importConfirm(); }, function () { H0.importCancel(); });
+    draw();
+  };
+  function confirmNo() { var c = confirm; confirm = null; if (c && c.no) c.no(); }
 
   // ------------------------------------------------------------------ RetroAchievements (0.61, Dual Playbook 13)
   function raSet() { var r = info.ra; return !!(r && r.on && r.game); }
@@ -570,8 +647,8 @@
     if (konami(k)) { refreshInfo(); build(); draw(); return; }      // the final A doesn't also pick a menu item
     if (confirm) {
       if (k === 'left' || k === 'right' || k === 'up' || k === 'down') confirm.sel ^= 1;
-      else if (k === 'ok') { var c = confirm; confirm = null; if (c.sel === 0) c.fn(); }
-      else if (k === 'back') confirm = null;
+      else if (k === 'ok') { if (confirm.sel === 0) { var c = confirm; confirm = null; c.fn(); } else confirmNo(); }
+      else if (k === 'back') confirmNo();
       draw(); return;
     }
     if (waiting >= 0) { if (k === 'back') back(); draw(); return; }
@@ -579,9 +656,10 @@
     if (page === 'ach') { achPad(k); draw(); return; }                // 0.61: a pad move only moves the mark
     if (k === 'up' || k === 'down') {
       var d = k === 'up' ? -1 : 1, i = sel;
-      do { i = (i + d + rows.length) % rows.length; } while (rows[i].head && i !== sel);
+      // 0.65: past the main page's dim rows too (START GAME before a ROM); RETROACHIEVEMENTS' LOGGING IN... can still be reached
+      do { i = (i + d + rows.length) % rows.length; } while ((rows[i].head || (rows[i].dim && page === 'main')) && i !== sel);
       sel = i;
-    } else if (k === 'ok') { var r = rows[sel]; if (r && r.fn) r.fn(1); }
+    } else if (k === 'ok') { var r = rows[sel]; if (r && r.fn && !r.dim) r.fn(1); }
     else if (k === 'left' || k === 'right') { var r2 = rows[sel]; if (r2 && r2.value && r2.value !== '>' && r2.value !== 'GO' && !r2.nav && r2.fn && page !== 'main') r2.fn(k === 'left' ? -1 : 1); }
     else if (k === 'back') back();
     refreshInfo(); build(); draw();
@@ -651,8 +729,9 @@
     if (beat) G.glyph(ctx, G.ICON.HEART, x, y - 1, C.red, '#f8a0a8', 1);
   }
 
+  var cutRows = [], listBox = null;                    // rows whose value was cut short in the last draw, the list's frame (tests/keymap/buttonstest.py)
   function draw() {
-    hit = []; pics = [];
+    hit = []; pics = []; cutRows = []; listBox = null;
     if (info.extracting) { drawExtract(); drawPics(); return; }
     ctx.drawImage(skyline(), 0, 0);
     stars.forEach(function (st) {
@@ -689,14 +768,17 @@
     if (page === 'main') tourCursor();                               // the row a tour step is about gets the cursor (0.62)
     var centered = page === 'main', rowH = centered ? 16 : 12;
     if (page === 'settings') rowH = 14;
-    var foot = page === 'main' && info.mode !== 'pause' ? 26 : 8;
+    var foot = page === 'main' && info.mode !== 'pause' ? footLines().length * 10 + 6 : 8;
     var maxRows = Math.max(1, Math.floor((H - y - foot - 16) / rowH));
     var visible = Math.min(rows.length, maxRows);
-    var listW = centered ? Math.min(W - 32, 15 * 8 + 32) : Math.min(W - 16, 232);
+    // CONTROLLER BUTTONS is wider where it fits (0.65, as River King Dual 0.23): 'SELECT' and 'SELECT / RIGHT SHIFT' on one
+    // row, its frame (the list and 20) still in whole tiles on the screen
+    var listW = centered ? Math.min(W - 32, 15 * 8 + 32) : page === 'buttons' ? Math.min(296, Math.floor(W / 8) * 8 - 20) : Math.min(W - 16, 232);
     // frame around the list, in whole tiles
     var fw = Math.ceil((listW + 20) / 8), fh = Math.ceil((visible * rowH + 14) / 8);
     var fx = Math.round(cx - fw * 4), fy = Math.round(y + Math.max(0, (H - foot - y - fh * 8) / 2));
     G.frame(ctx, fx, fy, fw, fh, BOX);
+    listBox = { x: fx, w: fw * 8, listW: listW, W: W };
     y = fy + 8 + Math.floor((fh * 8 - 14 - visible * rowH) / 2);
     if (sel < scroll) scroll = sel;
     if (sel >= scroll + visible) scroll = sel - visible + 1;
@@ -708,7 +790,7 @@
       if (r.head) { G.text(ctx, r.head, x0, yy + 2, C.purple); continue; }
       if (centered) {
         if (on) { var bw = r.label.length * 8 + 36; ctx.fillStyle = C.sel; ctx.fillRect(Math.round(cx - bw / 2), yy - 2, bw, rowH - 3); }
-        G.textC(ctx, r.label, cx, yy + 2, on ? C.white : C.ink);
+        G.textC(ctx, r.label, cx, yy + 2, on ? C.white : r.dim ? C.grey : C.ink);        // dim: START GAME before there's a ROM
         if (on) cursor(Math.round(cx - r.label.length * 4) - 14, yy + 2);
         if (info.mode !== 'pause') tourBox.rows[r.label] = [Math.round(cx - (r.label.length * 8 + 36) / 2), yy - 2, r.label.length * 8 + 36, rowH - 3];   // the cursor's band
       } else {
@@ -717,30 +799,34 @@
         if (on) cursor(x0, yy + 2);
         if (r.value) {
           var v = r.value, maxc = Math.floor((listW - r.label.length * 8 - 26) / 8);
-          if (v.length > maxc) v = v.substr(0, Math.max(1, maxc));
-          G.textR(ctx, v, x0 + listW, yy + 2, waiting === i ? ((tick >> 3) % 2 ? C.gold : C.white) : C.teal);
+          if (v.length > maxc) { v = v.substr(0, Math.max(1, maxc)); cutRows.push(r.label); }
+          G.textR(ctx, v, x0 + listW, yy + 2, r.wait ? ((tick >> 3) % 2 ? C.gold : C.white) : C.teal);
         }
       }
-      (function (idx, rr) { hit.push({ x: x0 - 4, y: yy, w: listW + 8, h: rowH, fn: function (d) { sel = idx; if (rr.fn) rr.fn(d); } }); })(i, r);
+      (function (idx, rr) { hit.push({ x: x0 - 4, y: yy, w: listW + 8, h: rowH, fn: function (d) { if (rr.dim && page === 'main') return; sel = idx; if (rr.fn) rr.fn(d); } }); })(i, r);
     }
     if (scroll > 0) G.textC(ctx, '^', cx, fy - 9, C.gold);
     if (scroll + visible < rows.length) G.glyph(ctx, 0x76, cx - 4, fy + fh * 8 + 1, C.gold);
     finish();
   }
+  /** The launcher's foot (0.65, Dual Playbook 05 "Launcher and pause", as Portrait of Ruin Dual 0.35's): the version, the
+   *  core and its licence, and how the screens are used, on one line where it fits, else two. 0.1-0.64: the version on the
+   *  left, the screens on the right with the device and its size over them (that line is under SETTINGS > SYSTEM now). */
+  function footLines() {
+    var sc = info.screens || {};
+    var how = { hinge: 'DUAL SCREEN', split: 'SPLIT', external: '2ND DISPLAY', side: 'SIDE PANEL', single: 'ONE SCREEN', panel: 'SINGLE SCREEN' }[sc.how] || '';
+    var a = 'v' + (info.version || '') + ' - ' + (info.recomp ? 'SHANTAE RECOMP' : 'GAMBATTE (GPL V2)');
+    var b = how ? how + (sc.source ? ' (' + String(sc.source).toUpperCase() + ')' : '') : '';
+    if (!b) return [a];
+    return (a + ' - ' + b).length * 8 <= W - 8 ? [a + ' - ' + b] : [a, b];
+  }
   function finish() {
     var cx = W / 2;
     if (page === 'main' && info.mode !== 'pause') {
-      var sc = info.screens || {};
-      G.text(ctx, 'v' + (info.version || ''), 4, H - 10, C.lgrey);
-      var how = { hinge: 'DUAL SCREEN', split: 'SPLIT', external: '2ND DISPLAY', side: 'SIDE PANEL', single: 'ONE SCREEN' }[sc.how] || '';
-      var howLine = how + (sc.source ? ' (' + String(sc.source).toUpperCase() + ')' : ''), sizeLine = String(sc.model || '').toUpperCase().substr(0, 14) + ' ' + sc.size;
-      G.textR(ctx, howLine, W - 4, H - 10, C.lgrey);
-      if (sc.size) G.textR(ctx, sizeLine, W - 4, H - 20, C.grey);
-      if (tourBox.rows) {                                            // the tour (0.62): its frame round these lines; it starts once, by itself
-        var hw = Math.max(howLine.length, sc.size ? sizeLine.length : 0) * 8 + 6;
-        tourBox.how = how ? [W - 4 - hw + 3, sc.size ? H - 22 : H - 12, hw, sc.size ? 21 : 11] : null;
-      }
-      if (tourAt < 0 && !tourAsked && !tourSeen() && !confirm) { tourAsked = true; tourAt = 0; }
+      var fl = footLines(), fy0 = H - 10 * fl.length, fwid = 0;
+      fl.forEach(function (l, k) { G.textC(ctx, l, cx, fy0 + 10 * k, k ? C.grey : C.lgrey); fwid = Math.max(fwid, l.length * 8); });
+      if (tourBox.rows) tourBox.how = [Math.round(cx - fwid / 2) - 3, fy0 - 2, fwid + 6, 10 * fl.length + 1];   // the tour's frame (0.62) round the foot
+      if (tourAt < 0 && !tourAsked && !tourSeen() && !confirm) { tourAsked = true; tourAt = 0; }   // the tour starts once, by itself
     }
     tourCard = null;
     if (tourOn() && !confirm) drawTour();
@@ -891,7 +977,7 @@
     G.text(ctx, 'YES', x + w / 2 - 44, y + 28, yes ? C.gold : C.ink);
     G.text(ctx, 'NO', x + w / 2 + 20, y + 28, !yes ? C.gold : C.ink);
     hit.push({ x: x, y: y + 20, w: w / 2, h: 24, fn: function () { var c = confirm; confirm = null; c.fn(); } });
-    hit.push({ x: x + w / 2, y: y + 20, w: w / 2, h: 24, fn: function () { confirm = null; } });
+    hit.push({ x: x + w / 2, y: y + 20, w: w / 2, h: 24, fn: function () { confirmNo(); } });
   }
 
   // ------------------------------------------------------------------ the launcher's tour (0.62)
@@ -901,10 +987,10 @@
    * the card goes in the bigger room above or below the frame, and the cursor moves to the row a step is about. Pad: A or
    * right NEXT, B BACK (SKIP on the first), left BACK. It shows once, the first time the launcher does (localStorage
    * sd.menuTour: the menu shares the Link page's file:// origin), and APP TOUR under SETTINGS > SYSTEM shows it again. The
-   * steps follow the launcher's rows: with no ROM the ROM's step says the app needs it, and SELECT ROM's that START and
-   * LOAD STATE come once it's picked. The Link screen has its own tour (link.js). Words: whole sentences, in the game's
-   * letters (it has lower case), the app's buttons and rows in capitals as they read on the screen. */
-  var tourAt = -1, tourAsked = false, tourBox = {}, tourCard = null, tourN = 0, TOUR_KEY = 'sd.menuTour';
+   * steps follow the launcher's rows: with no ROM the ROM's step says the app needs it, and PICK ROM's that START GAME can
+   * be used once it's picked (a dim row is framed, not picked). The Link screen has its own tour (link.js). Words: whole
+   * sentences, in the game's letters (it has lower case), the app's buttons and rows in capitals as they read on the screen. */
+  var tourAt = -1, tourAsked = false, tourBox = {}, tourCard = null, tourN = 0, tourBinds = null, TOUR_KEY = 'sd.menuTour';
   function tourSeen() { try { return localStorage.getItem(TOUR_KEY) === '1'; } catch (e) { return false; } }
   function tourOn() { return tourAt >= 0 && page === 'main' && info.mode !== 'pause' && !info.extracting; }
   function tourEnd() { tourAt = -1; try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {} sel = firstSelectable(); }
@@ -912,31 +998,68 @@
     if (tourAt + d < 0 || tourAt + d >= tourN) { tourEnd(); return; }
     tourAt += d;
   }
-  /** [title, words, the framed part or null]. A row's step is there when the row is (build()), its frame once drawn. */
+  /** The keys CONTROLLER BUTTONS gives a row ('PAUSE MENU' with after false; the COMBO KEY and the combos, from the COMBOS
+   *  heading on, with after true), or null. A combo's 'L3 & L1' gives 'L1'. Read once a tour (0.65, River King Dual's). */
+  function tourKeys(name, after) {
+    if (!tourBinds) { try { tourBinds = JSON.parse(H0.binds()); } catch (e) { tourBinds = []; } }
+    var past = false;
+    for (var i = 0; i < tourBinds.length; i++) {
+      var b = tourBinds[i];
+      if (b.head) past = true;
+      if (b.name === name && past === !!after) return (b.keys || []).map(function (k) { var j = k.indexOf(' & '); return j >= 0 ? k.substr(j + 3) : k; });
+    }
+    return null;
+  }
+  function tourKey(name, after, dflt) { var k = tourKeys(name, after); return k && k.length ? k[0] : dflt; }
+  /** [title, words, the framed part or null]. A row's step is there when the row is (build()), its frame once drawn. The
+   *  steps follow the standard rows (0.65): CONTINUE, START GAME, SAVE STATES, ACHIEVEMENTS, PICK ROM or CHANGE ROM, SETTINGS,
+   *  EXIT; 0.62-0.64's spoke of NEW GAME, START, LOAD STATE and SELECT ROM. */
   function tourSteps() {
-    var b = tourBox, rw = b.rows || {}, rom = info.rom || {}, list = [], has = {};
-    rows.forEach(function (r) { if (r.label) has[r.label] = true; });
+    var b = tourBox, rw = b.rows || {}, rom = info.rom || {}, s = info.settings || {}, list = [], has = {}, dim = {};
+    rows.forEach(function (r) { if (r.label) { has[r.label] = true; dim[r.label] = !!r.dim; } });
     list.push(['WELCOME', 'Shantae Dual runs the game alongside the Link screen, which shows your items, a map, your progress and more. This tour shows you around the main menu.', null]);
     if (!rom.present) list.push(['NEEDS YOUR ROM', 'To play, the app needs your own copy of the Shantae (USA) ROM for the Game Boy Color. Nothing from the game comes with the app.', b.rom || null]);
-    else if (!rom.ok) list.push(['UNKNOWN ROM', 'The file you picked is not the Shantae (USA) ROM this app was made for, so the game or the Link screen may not work right. To pick another, use CHANGE ROM under SYSTEM in SETTINGS.', b.rom || null]);
+    // another game is refused when it's picked (MainActivity.isThisGame), so this is Shantae with another checksum
+    else if (!rom.ok) list.push(['UNKNOWN ROM', 'This copy of Shantae is not the USA release this app was made for, so the game or the Link screen may not work right. To pick another, use CHANGE ROM in this menu.', b.rom || null]);
     else list.push(['YOUR ROM', 'Your Shantae (USA) ROM is ready. The menus and the Link screen use its font and pictures.', b.rom || null]);
     if (has.CONTINUE) list.push(['CONTINUE', 'This takes you back to where you left off. The app saves your place whenever you leave the game.', rw.CONTINUE || null]);
-    if (has['NEW GAME']) list.push(['NEW GAME', 'This goes to the game\'s title screen, to load a saved game or begin a new one. Your saves are kept, but CONTINUE\'s old place is lost.', rw['NEW GAME'] || null]);
-    if (has.START) list.push(['START', 'This starts the game at its title screen, where you can load a saved game or begin a new one.', rw.START || null]);
-    if (has['LOAD STATE']) list.push(['LOAD STATE', 'This opens your four save state slots. LOAD on a slot starts the game from that state. To save a state during play, use SAVE STATES in the pause menu or the Link screen\'s OPTIONS.', rw['LOAD STATE'] || null]);
-    if (has['SELECT ROM']) list.push(['SELECT ROM', 'Pick your ROM file here. The app keeps a copy, so you only need to do this once. After that, START and LOAD STATE appear in this list.', rw['SELECT ROM'] || null]);
+    // CONTINUE's place is auto.st, written over whenever a game is left
+    if (has['START GAME']) list.push(['START GAME', (rom.present ? 'This starts' : 'Once you have picked your ROM, this starts') +
+      ' the game at its title screen, where you can load a saved game or begin a new one.' +
+      (has.CONTINUE ? ' Your saves are kept, but CONTINUE\'s place is replaced when you leave.' : ''), rw['START GAME'] || null]);
+    // the row is dim until a slot holds a state, or with no ROM (build()); the launcher's page has SAVE dim, so saving is in
+    // play. Short: on a square screen the card has 6 or 7 lines of 27 letters above the row
+    if (has['SAVE STATES']) list.push(['SAVE STATES', !dim['SAVE STATES']
+      ? 'This opens your four save state slots. Load one to play from that moment. Save in play, from the pause menu or the Link screen\'s OPTIONS.' +
+        (has.CONTINUE ? ' CONTINUE\'s place is replaced when you leave.' : '')
+      : 'This opens your four save state slots. The row stays dim until a state is saved: save in play, from the pause menu or the Link screen\'s OPTIONS.',
+      rw['SAVE STATES'] || null]);
     if (has.ACHIEVEMENTS) list.push(['ACHIEVEMENTS', 'This lists the game\'s RetroAchievements and shows which ones you have unlocked.', rw.ACHIEVEMENTS || null]);
+    // a pick that isn't Shantae is refused and the ROM there stays (MainActivity.isThisGame, 0.65)
+    if (has['PICK ROM']) list.push(['PICK ROM', 'Pick your ROM file here. The app keeps a copy, so you only do this once. It then records the title music from the ROM, which takes a moment. After that, START GAME can be used.', rw['PICK ROM'] || null]);
+    if (has['CHANGE ROM']) list.push(['CHANGE ROM', 'This picks another copy of the ROM file. If it is not Shantae, it is refused and the one you have stays.', rw['CHANGE ROM'] || null]);
     list.push(['SETTINGS', 'This opens the options for the display, screens, controls, sound and gameplay' + (info.ra ? ', and for RetroAchievements' : '') + '. APP TOUR, under SYSTEM, shows this tour again.', rw.SETTINGS || null]);
-    if (b.how) list.push(['SCREENS', 'This corner shows how the app is using your screens. To change that, go to SCREENS in SETTINGS.', b.how]);
-    list.push(['IN PLAY', 'During play, press Back (or the button set as MENU in CONTROLS) to open the pause menu, with save states, settings and more. In menus, the d-pad moves the cursor, A selects and B goes back.', null]);
+    if (b.how) list.push(['THE FOOT', 'The line at the bottom gives the app\'s version, the emulator it runs on with its licence, and how the app is using your screens. To change that, go to SCREENS in SETTINGS.', b.how]);
+    // Back: Link over the game or its slid-in panel goes first (MainActivity.dispatchKeyEvent); SELECT and START held together
+    // (the frame loop); the PAUSE MENU key, named by where it's set; the touch pad's three-bar button (TouchPadView)
+    list.push(['IN PLAY', 'To open the pause menu during play, press Back, or SELECT and START together, or the button set as PAUSE MENU in CONTROLLER BUTTONS. The three-bar button on the touch pad opens it too. If Link is showing over the game, Back closes Link first. In menus, the d-pad moves the cursor, A selects and B goes back.', null]);
+    // the combos only count with the COMBO KEY already held (MainActivity.comboKey), so the words give the order. FAST FORWARD
+    // has a key of its own too (R1 by default, before the COMBOS heading), which the words say when it's the combo's.
+    var ck = tourKey('COMBO KEY', true, 'L3'), ff = tourKey('FAST FORWARD', true, 'R1'), fk = tourKeys('FAST FORWARD', false) || [];
+    var stick = ck === 'L3' ? ' (press the left stick in)' : ck === 'R3' ? ' (press the right stick in)' : '';
+    list.push(['COMBOS', 'On a controller, hold ' + ck + stick + ', then press ' + tourKey('SAVE SLOT 1', true, 'L1') +
+      ' to save over slot 1 at once, or ' + tourKey('LOAD SLOT 1', true, 'L2') + ' to load it.' +
+      (info.rewindOk && s.rewind !== false ? ' To rewind, hold ' + ck + ' and then ' + tourKey('REWIND', true, 'X') + '.' : '') +
+      ' With ' + ck + ' held, ' + ff + ' switches fast forward on or off' + (fk.indexOf(ff) >= 0 ? ', as ' + ff + ' does alone.' : '.') +
+      ' These keys are set in CONTROLLER BUTTONS, under CONTROLS in SETTINGS.', null]);
     list.push(['THE LINK SCREEN', 'The Link screen has its own tour. It starts by itself the first time you play. To see it again, tap the gear on the Link screen, then APP TOUR.', null]);
     return list;
   }
-  /** The row the step is about gets the cursor (before the rows are drawn). */
+  /** The row the step is about gets the cursor (before the rows are drawn); a dim row is framed, not picked. */
   function tourCursor() {
     if (!tourOn()) return;
     var list = tourSteps(), st = list[Math.min(tourAt, list.length - 1)];
-    for (var i = 0; i < rows.length; i++) if (rows[i].label === st[0]) { sel = i; return; }
+    for (var i = 0; i < rows.length; i++) if (rows[i].label === st[0] && !rows[i].dim) { sel = i; return; }
   }
   function tourButton(label, x, y, w, h, main) {
     ctx.fillStyle = main ? C.sel : C.dpurple; ctx.fillRect(x, y, w, h);
@@ -983,8 +1106,21 @@
     return { card: tourCard, at: tourAt, seen: tourSeen(), steps: tourSteps(), box: tourBox, sel: sel, W: W, H: H,
              label: rows[sel] ? rows[sel].label : '' };
   };
-  window._menuTourGo = function (n) { tourAt = n; tourAsked = true; draw(); };
-  window._menuTourReset = function () { try { localStorage.removeItem(TOUR_KEY); } catch (e) {} tourAt = -1; tourAsked = false; draw(); };
+  window._menuTourGo = function (n) { tourAt = n; tourAsked = true; tourBinds = null; draw(); };
+  window._menuTourReset = function () { try { localStorage.removeItem(TOUR_KEY); } catch (e) {} tourAt = -1; tourAsked = false; tourBinds = null; draw(); };
+
+  /** For tests/keymap/buttonstest.py (0.65, River King Dual's hook): the page, its rows' labels (null for a heading), their
+   *  values ('#' and the heading's words for one), the pick, the toast, the rows cut short, the list's frame. */
+  window.__menu = {
+    page: function () { return page; }, sel: function () { return sel; },
+    rows: function () { return rows.map(function (r) { return r.head ? null : r.label; }); },
+    values: function () { return rows.map(function (r) { return r.head ? '#' + r.head : (r.value || ''); }); },
+    dims: function () { return rows.map(function (r) { return !!r.dim; }); },
+    toast: function () { return toastT > tick ? toastMsg : ''; },
+    cut: function () { draw(); return cutRows.slice(); }, box: function () { draw(); return listBox; },
+    foot: function () { return footLines(); }, confirm: function () { return confirm ? confirm.q : ''; },
+    W: function () { return W; }, H: function () { return H; }
+  };
 
 
   // ------------------------------------------------------------------ first start: reading the ROM

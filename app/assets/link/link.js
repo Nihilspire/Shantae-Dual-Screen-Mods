@@ -101,6 +101,66 @@
   }
   function iconImage(key) { return icons && icons[key] || null; }
 
+  // ------------------------------------------------------------------ the game's logo, from the ROM (0.65, the quiet screen)
+  // The logo as the title screen shows it (SHANTAE-RAM.md "Title screen"), the top 6 rows of the picture:
+  //  - the BG: a 20 x 18 map of (tile, attribute) at 0x342B85 and its palettes at 0x34221C. The letters are the palette-1
+  //    cells (bank 0, no flips). The title draws its BG with signed tile numbers (LCDC bit 4 off, the $8800 mode), so tile t
+  //    is at $9000 + 16t: 0x1000 + 16t in the bank-0 tileset, LZSS at 0x3417D6, which the game unpacks to $8000.
+  //  - 18 sprites, 8 x 16, the letters' highlights: the game switches sprites on at the top of the frame (LCDC reads OBJ off
+  //    at the frame's end). Their palettes are at 0x3773B4 and their tiles in the raw runs after them in bank $DD (tile t at
+  //    0x377475 + 16t below $10, 0x377502 + 16t below $24); the title's scripts put them at the same spots on every frame
+  //    (LOGO_SPR: OAM y, x, tile, attribute, from the driver).
+  // The red backdrop (the cells of palettes 0 and 5) is keyed away: a flood fill from those cells over their palettes' reds.
+  // What's left is the logo, cut to its ink: 1887 pixels, 119 x 40. Built against the driver's title, pixel for pixel.
+  var LOGO_SPR = [[28, 127, 1, 10], [28, 111, 3, 10], [28, 95, 5, 10], [28, 80, 7, 10], [28, 72, 9, 10], [19, 50, 11, 10], [16, 33, 13, 10],
+                  [16, 25, 15, 10], [47, 134, 17, 8], [47, 126, 19, 8], [47, 116, 21, 8], [47, 66, 23, 8], [47, 51, 25, 8], [47, 43, 27, 8],
+                  [47, 35, 29, 8], [47, 27, 31, 8], [47, 78, 33, 8], [47, 107, 35, 8]];
+  var logo = null, logoTried = false;
+  function buildLogo() {
+    if (logo || logoTried || !N || !N.rom) return;
+    var map = G.b64(N.rom(0x342B85, 240)), pal = G.b64(N.rom(0x34221C, 64)), src = G.b64(N.rom(0x3417D6, 0xA10)), blk = G.b64(N.rom(0x3773B4, 0x390));
+    if (map.length < 240 || pal.length < 64 || src.length < 0xA10 || blk.length < 0x390) return;      // no ROM yet
+    logoTried = true;
+    var set0 = lzss(src, 0x1550), BW = 160, BH = 48, rgb = new Int32Array(BW * BH), seen = new Uint8Array(BW * BH), back = {}, queue = [];
+    function bits(T, a, x, y) { return (T[a + 2 * y] >> (7 - x) & 1) | (T[a + 2 * y + 1] >> (7 - x) & 1) << 1; }
+    function colour(P, p, q) { return P[p * 8 + q * 2] | P[p * 8 + q * 2 + 1] << 8; }   // blk starts with the sprites' palettes
+    for (var q0 = 0; q0 < 4; q0++) { back[colour(pal, 0, q0)] = 1; back[colour(pal, 5, q0)] = 1; }
+    for (var y = 0; y < BH; y++) for (var x = 0; x < BW; x++) {
+      var k = y * BW + x, o = 2 * ((y >> 3) * 20 + (x >> 3)), t = map[o], at = map[o + 1], c = -1;
+      for (var s = 0; s < LOGO_SPR.length && c < 0; s++) {        // the first sprite in OAM order with ink here (none overlap)
+        var e = LOGO_SPR[s], X = x - e[1] + 8, Y = y - e[0] + 16;
+        if (X < 0 || X > 7 || Y < 0 || Y > 15) continue;
+        var tt = (e[2] & 0xFE) | (Y >> 3), v = bits(blk, tt < 0x10 ? 0xC1 + 16 * tt : 0x14E + 16 * tt, X, Y & 7);
+        if (v) c = colour(blk, e[3] & 7, v);
+      }
+      if (c >= 0) rgb[k] = c;                                       // over the BG: no cell here has BG priority
+      else if ((at & 7) === 1) rgb[k] = colour(pal, 1, bits(set0, 0x1000 + 16 * t, x & 7, y & 7));
+      else { seen[k] = 1; queue.push(k); }                          // the backdrop
+    }
+    for (var qi = 0; qi < queue.length; qi++) {
+      var k1 = queue[qi], x1 = k1 % BW, y1 = (k1 - x1) / BW;
+      for (var d = 0; d < 4; d++) {
+        var u = x1 + (d === 0 ? 1 : d === 1 ? -1 : 0), w = y1 + (d === 2 ? 1 : d === 3 ? -1 : 0), n = w * BW + u;
+        if (u < 0 || w < 0 || u >= BW || w >= BH || seen[n] || !back[rgb[n]]) continue;
+        seen[n] = 1; queue.push(n);
+      }
+    }
+    var x0 = BW, y0 = BH, xe = -1, ye = -1, ink = 0;
+    for (var k2 = 0; k2 < BW * BH; k2++) if (!seen[k2]) {
+      var x2 = k2 % BW, y2 = (k2 - x2) / BW; ink++;
+      if (x2 < x0) x0 = x2; if (x2 > xe) xe = x2; if (y2 < y0) y0 = y2; if (y2 > ye) ye = y2;
+    }
+    if (ink < 500) return;                                          // not Shantae's title (a bad dump): the name instead
+    var cv2 = document.createElement('canvas'); cv2.width = xe - x0 + 1; cv2.height = ye - y0 + 1;
+    var c2 = cv2.getContext('2d'), im = c2.createImageData(cv2.width, cv2.height);
+    for (var yy = y0; yy <= ye; yy++) for (var xx = x0; xx <= xe; xx++) {
+      var kk = yy * BW + xx, o2 = ((yy - y0) * cv2.width + xx - x0) * 4, cc = rgb[kk];
+      if (seen[kk]) continue;
+      im.data[o2] = (cc & 31) * 255 / 31 | 0; im.data[o2 + 1] = (cc >> 5 & 31) * 255 / 31 | 0; im.data[o2 + 2] = (cc >> 10 & 31) * 255 / 31 | 0; im.data[o2 + 3] = 255;
+    }
+    c2.putImageData(im, 0, 0);
+    logo = { img: cv2, w: cv2.width, h: cv2.height, ink: ink };
+  }
   // ------------------------------------------------------------------ Shantae as the inventory draws her (0.32)
   // 0.16-0.27 cut her from the extracted inventory screen; now all from the ROM. The inventory's BG map is 20x18
   // (tile, attribute) words at 7A:7C72 (after "14 12", right behind its palettes); the left panel, columns 1-9 and
@@ -151,7 +211,9 @@
   function resize() {
     readBig();
     var r = innerWidth / Math.max(1, innerHeight);
-    if (DUAL && N.panelOn && N.panelOn()) {                  // SINGLE SCREEN's panel: whole screen pixels per page pixel, so the font stays even
+    var inPanel = !!(DUAL && N.panelOn && N.panelOn());
+    if (compact && !inPanel) compact = false;               // 0.65: the small end card is SINGLE SCREEN's; elsewhere it's full size
+    if (inPanel) {                                           // SINGLE SCREEN's panel: whole screen pixels per page pixel, so the font stays even
       var d = window.devicePixelRatio || 1, pw = Math.round(innerWidth * d), ph = Math.round(innerHeight * d);
       var n = Math.max(1, Math.min(Math.floor(ph / 240), Math.floor(pw / 256)));
       W = Math.floor(pw / n); H = Math.floor(ph / n);
@@ -175,7 +237,7 @@
       tabs = ['status', 'world', 'list'];
     }
     if (tab === 'dances') tab = 'world';
-    if (tabs.indexOf(tab) < 0 && tab !== 'options') tab = tabs[0];
+    if (!compact && tabs.indexOf(tab) < 0 && tab !== 'options') tab = tabs[0];   // the small card's box keeps the tab
     draw();
   }
   addEventListener('resize', resize);
@@ -191,7 +253,7 @@
     stage('read');
     var hex = N && N.running && N.running() ? N.mem(S.SPEC) : '';
     st = hex && hex.length >= 2 * S.SPEC_LEN ? S.parse(hex) : null;
-    trackStats(); readBoss(); readCredits(); tourTick();
+    trackStats(); readBoss(); readCredits(); shopTick(); quietTick(); tourTick();
     stage('monsters');
     if (st && window.ShantaeMonsters && N && N.rom) ShantaeMonsters.update(N, st);
     if (st && window.ShantaeMap && ShantaeMap.setNight) { ShantaeMap.setNight(st.night, ((st.night ? 0x10000 : 0x8000) - st.time) / 4); if (ShantaeMap.setCaravan) ShantaeMap.setCaravan(st.caravan); }   // Link 0.15: the caravan
@@ -201,7 +263,7 @@
     stage('draw'); draw();
     stage('idle');
   }
-  window.onSession = window.onRom = function () { signs = null; if (window.ShantaeMap) ShantaeMap.reset(); loadRom(); draw(); };
+  window.onSession = window.onRom = function () { signs = null; logo = null; logoTried = false; if (window.ShantaeMap) ShantaeMap.reset(); loadRom(); draw(); };
   window.onDev = function () { draw(); };
 
   // ------------------------------------------------------------------ drawing helpers
@@ -891,6 +953,196 @@
     });
   }
 
+  // ------------------------------------------------------------------ SHOP (Dual 0.66; Shantae Link 0.21 too)
+  // The user (Dec 17): "We need a shop helper, that shows the item description, icon and description when in a shop".
+  // Then (Dec 17): "Bring LINK up to date": Shantae Link shows it too (in RetroArch mode $CC00's block is read with the hot
+  // ones while the page asks for it, so the cursor keeps up; ra.js setHot).
+  // While a shop's list is up on the game screen, the Link screen shows the entry the game's cursor is on, in place of the
+  // quiet screen: its icon (the inventory's from the ROM; a gear piece cut from Shantae's figure), its name, the game's own
+  // description (the words the shop types out two lines at a time, whole, from the ROM), the price, how many she has, and
+  // what the game doesn't warn about: it takes the gems for a purchase that won't fit (counts stop at 99) and for gear she
+  // has (sold again, even where its list shows OUT). Too few gems, the game says so; here, how many more. The shop's entries
+  // run along the bottom, the cursor's framed, those not worth buying now faint. Nothing to tap but FF (and BACK TO GAME
+  // over the game). SHANTAE-RAM.md "Shops", all seen on the driver:
+  //  - the list is the script 1A:6C91, run in the shopkeeper's node (the five shops' code at 1F:47A1 picks a table by
+  //    $C000), with its Buy it? and Exit's Yes/No. Open from a poll that finds a node in 1A:6C91-735F (none did in 12,471
+  //    other driver dumps and 820 states), and while that node is there or in the game's text code (bank $01: Thanks!,
+  //    too few gems), but not for Exit's Yes: its "Come again!" is that text code too, with the list gone, and then the
+  //    node goes back to its own script. The slot differs (9 in Scuttle Town, else 7);
+  //  - $CC8F-$CC91 the table's first entry (far pointer, bank $1F), $CC92 its entries, $CC96 the cursor's (all left
+  //    behind when the list goes, so never read without the script);
+  //  - an entry, 20 bytes: [stock flag's address, or 0][name and price, 9 letters][how many][price][the count's address]
+  //    [far pointer to the description: the text's address, the text, $FF]. A purchase adds to the count, 99 at most, and
+  //    clears the stock flag (the gear's, $CAC2-$CAC5): the list then shows OUT. Not read here: a new game and every file
+  //    load set the flags again, gear or not, and OUT gear still sells. The gear's own count says if she has it.
+  var SHOP_SCRIPT = [0x6C91, 0x7360], SHOP_TABLES = [0x47FF, 0x488C, 0x4969, 0x4A32, 0x4AFB];   // $C000 1-5, as world.js TOWNS
+  var SHOP_GEAR = { 0xCABC: 0, 0xCABB: 1, 0xCABA: 2, 0xCABD: 3 };                 // the count's address -> S.GEAR and st.gear
+  var shop = null, shopSlot = -1, shopTables = {}, shopBox = null, gearPics = {};
+  /** The shop table whose first entry is at 1F:ptr, from the ROM (null until there is one). */
+  function shopTable(ptr) {
+    if (shopTables[ptr]) return shopTables[ptr];
+    if (ptr < 0x4001 || ptr >= 0x8000) return null;
+    var raw = G.b64(N.rom(0x1F * 0x4000 + ptr - 0x4001, 1 + 20 * 16)), n = raw[0], list = [];
+    if (!(n >= 1 && n <= 16) || raw.length < 1 + 20 * n) return null;
+    for (var i = 0; i < n; i++) {
+      var e = 1 + 20 * i, name = '', text = '', k;
+      var w = function (o) { return raw[e + o] | raw[e + o + 1] << 8; };
+      for (k = 2; k < 11; k++) name += String.fromCharCode(raw[e + k]);
+      var tb = raw[e + 19], at = w(17), hd = at >= 0x4000 && at < 0x7FFF ? G.b64(N.rom(tb * 0x4000 + at - 0x4000, 2)) : [], ta = hd[0] | hd[1] << 8;
+      if (hd.length === 2 && ta >= 0x4000 && ta < 0x8000) {
+        var tx = G.b64(N.rom(tb * 0x4000 + ta - 0x4000, 160));
+        for (k = 0; k < tx.length && tx[k] !== 0xFF; k++) text += tx[k] >= 32 && tx[k] < 127 ? String.fromCharCode(tx[k]) : ' ';
+      }
+      list.push({ short: name.split(' ')[0], qty: w(11), price: w(13), dest: w(15), text: text.replace(/\s+/g, ' ').trim() });
+    }
+    return (shopTables[ptr] = { n: n, list: list, town: SHOP_TABLES.indexOf(ptr) });
+  }
+  function shopTick() {
+    if (!(DUAL || RA) || !st || st.state !== 5 || !N || !N.mem || !N.rom) { shop = null; shopSlot = -1; return; }
+    var h = N.mem(SLOT_SPEC), slot = -1, kept = false, i, r;
+    if (!h || h.length < 320) { shop = null; shopSlot = -1; return; }
+    for (i = 0; i < 32 && slot < 0; i++) {
+      r = h.substr(i * 10, 10);
+      if (byteAt(r, 0) !== 0xFF && byteAt(r, 4) === 0x1A && wordAt(r, 2) >= SHOP_SCRIPT[0] && wordAt(r, 2) < SHOP_SCRIPT[1]) slot = i;
+    }
+    if (slot < 0 && shopSlot >= 0) {                           // Thanks! and too few gems: the game's text code
+      r = h.substr(shopSlot * 10, 10);
+      if (byteAt(r, 0) !== 0xFF && byteAt(r, 4) === 0x01) { slot = shopSlot; kept = true; }
+    }
+    shopSlot = slot;
+    var ws = slot >= 0 ? N.mem('CC8F:8') : '';
+    var t = ws && ws.length >= 16 && byteAt(ws, 2) === 0x1F ? shopTable(wordAt(ws, 0)) : null, cur = t ? byteAt(ws, 7) : 0;
+    shop = t && byteAt(ws, 3) === t.n && cur < t.n && !(kept && !t.list[cur].dest) ? { t: t, cur: cur } : null;   // Exit: Come again!
+  }
+  /** Gear piece gi (S.GEAR's order) as Shantae's figure wears it, cut to its pixels; of the boots, one (the bigger). */
+  function gearPic(gi) {
+    var g = ['boot', 'sash', 'cuff', 'tiara'][gi];
+    if (gearPics[g]) return gearPics[g];
+    if (!figure || !figure[g]) return null;
+    var c = figure[g], cw = c.width, ch = c.height, d = c.getContext('2d').getImageData(0, 0, cw, ch).data, part = new Int32Array(cw * ch), best = 0, bestN = 0, n = 0;
+    for (var i = 0; i < cw * ch; i++) if (d[i * 4 + 3] && !part[i]) {         // its pieces, 8-connected
+      var q = [i], k = 0; part[i] = ++n;
+      for (; k < q.length; k++) {
+        var x = q[k] % cw, y = (q[k] - x) / cw;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var u = x + dx, v = y + dy, j = v * cw + u;
+          if (u >= 0 && v >= 0 && u < cw && v < ch && d[j * 4 + 3] && !part[j]) { part[j] = n; q.push(j); }
+        }
+      }
+      if (q.length > bestN) { bestN = q.length; best = n; }
+    }
+    var x0 = cw, y0 = ch, x1 = -1, y1 = -1;
+    for (i = 0; i < cw * ch; i++) if (part[i] && (g !== 'boot' || part[i] === best)) {
+      var px = i % cw, py = (i - px) / cw;
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+    }
+    if (x1 < 0) return null;
+    var o = document.createElement('canvas'), og = o.getContext('2d'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+    og.drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+    if (g === 'boot') {                                       // the other boot, if it reaches into this box: away
+      var od = og.getImageData(0, 0, o.width, o.height);
+      for (var yy = 0; yy < o.height; yy++) for (var xx = 0; xx < o.width; xx++) if (part[(y0 + yy) * cw + x0 + xx] !== best) od.data[(yy * o.width + xx) * 4 + 3] = 0;
+      og.putImageData(od, 0, 0);
+    }
+    return (gearPics[g] = o);
+  }
+  /** Shop entry e as it stands for her: name, icon, how many she has, and what's wrong with buying it now. */
+  function shopEntry(e) {
+    var ii = e.dest >= 0xCA70 && e.dest < 0xCA7C ? e.dest - 0xCA70 : -1, gi = SHOP_GEAR[e.dest], fitMsg = '';
+    var o = { name: e.short.toUpperCase(), icon: null, have: '', haveBad: false, warn: '', bad: false, exit: !e.dest };
+    if (ii >= 0) {
+      var n = st.items[ii];
+      o.name = S.ITEMS[ii]; o.icon = iconImage('item' + ii); o.have = 'YOU HAVE ' + n;
+      if (n >= 99) fitMsg = 'NO MORE WILL FIT';                          // the game still takes the gems
+      else if (n + e.qty > 99) fitMsg = 'ONLY ' + (99 - n) + ' MORE WILL FIT';
+    } else if (gi !== undefined) {
+      o.name = S.GEAR[gi][0]; o.icon = gearPic(gi);
+      o.haveBad = !!st.gear[gi]; o.have = o.haveBad ? 'YOU HAVE IT ALREADY' : 'YOU DON\'T HAVE IT';   // OUT, and sold again
+    } else if (o.exit) o.name = 'EXIT';
+    if (!o.exit && st.gems < e.price) o.warn = 'NEED ' + (e.price - st.gems) + ' MORE GEM' + (e.price - st.gems > 1 ? 'S' : '');
+    else o.warn = fitMsg;
+    o.bad = !o.exit && (!!o.warn || o.haveBad);
+    return o;
+  }
+  /** im centred in a box-wide square at x, y: s times as big, or the most whole times that fit; bigger than the box, its
+   *  middle at 1x (the boot in a strip slot). */
+  function drawFit(im, x, y, box, s) {
+    var k = Math.min(s, box / im.width, box / im.height);
+    ctx.imageSmoothingEnabled = false;
+    if (k < 1) {
+      var cw = Math.min(im.width, box), ch = Math.min(im.height, box);
+      ctx.drawImage(im, (im.width - cw) >> 1, (im.height - ch) >> 1, cw, ch, x + ((box - cw) >> 1), y + ((box - ch) >> 1), cw, ch);
+      return;
+    }
+    k = Math.floor(k);
+    ctx.drawImage(im, x + ((box - im.width * k) >> 1), y + ((box - im.height * k) >> 1), im.width * k, im.height * k);
+  }
+  function drawShop() {
+    cardView = 'shop'; sigBox = null;
+    ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
+    var t = shop.t, e = t.list[shop.cur], o = shopEntry(e), towns = window.ShantaeWorld && ShantaeWorld.TOWNS, said = [];
+    function put(s, x, y, col, sc) { sc = sc || 1; G.text(ctx, s, x, y, col, sc); said.push([s, x, y, s.length * 8 * sc, 8 * sc]); }
+    var gem = String(Math.min(999, st.gems)), room = Math.floor((W - 8) / 8) - 3;
+    var title = t.town >= 0 && towns && towns[t.town] ? towns[t.town].name + ' SHOP' : 'SHOP';
+    if (title.length + 3 + gem.length > room) title = 'SHOP';
+    var p = panel(4, 4, W - 8, layout.tabY - 8, title, [gem, C.white, function (c, x, y) { G.glyph(c, G.ICON.GEM, x, y, C.gem, '#3878a8'); }]);
+    // the entry: its icon framed, and beside it the name, the price, how many she has, what's wrong
+    var s = p.h >= 150 && p.w >= 200 ? 3 : 2, bx = 16 * s + 4, x = p.x, y = p.y;
+    ctx.fillStyle = C.dpurple; ctx.fillRect(x, y, bx, bx);
+    ctx.strokeStyle = o.bad ? C.red : C.lgrey; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, bx - 1, bx - 1);
+    if (o.exit) { ctx.save(); ctx.translate(x + 2 + 4 * s, y + 2 + 4 * s); ctx.scale(s, s); arrow(0, 0, 'R', C.gold); ctx.restore(); }
+    else if (o.icon) drawFit(o.icon, x + 2, y + 2, 16 * s, s);
+    var tx = x + bx + 8, mc = Math.floor((p.x + p.w - tx) / 8), ny = y + 2, nl = [fit(o.name, mc)], ns = 1, wd = o.name.split(' ');
+    if (o.name.length * 2 <= mc) { nl = [o.name]; ns = 2; }                 // the name at 2x on a line, or on two, else at 1x
+    else for (var k = wd.length - 1; k > 0 && ns === 1; k--) {
+      var a = wd.slice(0, k).join(' '), b = wd.slice(k).join(' ');
+      if (a.length * 2 <= mc && b.length * 2 <= mc) { nl = [a, b]; ns = 2; }
+    }
+    nl.forEach(function (ln) { put(ln, tx, ny, C.gold, ns); ny += ns === 2 ? 18 : 10; });
+    ny += ns === 2 ? 4 : 2;
+    if (!o.exit) {
+      var pre = e.qty > 1 ? e.qty + ' FOR ' : '';
+      if (pre) put(pre, tx, ny, C.white);
+      G.glyph(ctx, G.ICON.GEM, tx + pre.length * 8, ny, C.gem, '#3878a8'); put(String(e.price), tx + pre.length * 8 + 10, ny, C.white); ny += 11;
+      put(fit(o.have, mc), tx, ny, o.haveBad ? C.red : C.lgrey); ny += 11;
+      if (o.warn) { put(fit(o.warn, mc), tx, ny, C.red); ny += 11; }
+    }
+    y = Math.max(y + bx, ny - 3) + 8;
+    // the game's own words, then the shop's entries along the bottom (when there's room for both)
+    var lines = tourWrap(e.text, Math.floor(p.w / 8)), per = Math.max(1, Math.floor((p.w + 2) / 20)), rows = Math.ceil(t.n / per);
+    var sh = rows * 20 - 2, strip = rows <= 2 && y + lines.length * 10 + 6 + sh <= p.y + p.h, bottom = strip ? p.y + p.h - sh - 6 : p.y + p.h;
+    var shown = 0;
+    lines.forEach(function (ln) { if (y + 8 <= bottom) { put(ln, p.x, y, C.white); y += 10; shown++; } });
+    var slots = [];
+    if (strip) {
+      var sy = p.y + p.h - sh, sx0 = p.x + Math.floor((p.w - (Math.min(per, t.n) * 20 - 2)) / 2);
+      t.list.forEach(function (en, k) {
+        var sx = sx0 + (k % per) * 20, yy = sy + Math.floor(k / per) * 20, eo = shopEntry(en), on = k === shop.cur;
+        ctx.fillStyle = on ? C.sel : C.dpurple; ctx.fillRect(sx, yy, 18, 18);
+        ctx.strokeStyle = on ? C.gold : '#3a2a4e'; ctx.lineWidth = 1; ctx.strokeRect(sx + 0.5, yy + 0.5, 17, 17);
+        ctx.globalAlpha = eo.bad && !on ? 0.35 : 1;
+        if (eo.exit) arrow(sx + 5, yy + 5, 'R', C.gold);
+        else if (eo.icon) drawFit(eo.icon, sx + 1, yy + 1, 16, 1);
+        ctx.globalAlpha = 1;
+        slots.push([sx, yy, 18, 18, on, eo.bad]);
+      });
+    }
+    var cell = Math.round(28 * BIG);
+    if (N.ff) ffButton(W - cell, layout.tabY, cell, H - layout.tabY);
+    if (N.overlay && N.overlay()) button('BACK TO GAME', 4, layout.tabY + Math.floor((H - layout.tabY - 12) / 2), 100, function () { N.close(); });
+    shopBox = { panel: [4, 4, Math.floor((W - 8) / 8) * 8, Math.floor((layout.tabY - 8) / 8) * 8], inner: [p.x, p.y, p.w, p.h], title: title,
+                icon: [x, p.y, bx, bx, s, !!o.icon || o.exit], name: o.name, nameLines: nl, nameScale: ns, have: o.have, warn: o.warn, bad: o.bad, said: said,
+                lines: lines, shown: shown, slots: slots, ff: N.ff ? [W - cell, layout.tabY, cell, H - layout.tabY] : null };
+    danceTick();
+  }
+  // tests/shoptest.py: what the shop view drew and what can be tapped
+  window._linkShop = function () {
+    return { on: !!shop, view: cardView, slot: shopSlot, cur: shop ? shop.cur : -1, n: shop ? shop.t.n : 0, town: shop ? shop.t.town : -1,
+             entries: shop ? shop.t.list.map(function (e) { return [e.short, e.qty, e.price, e.dest, e.text]; }) : null,
+             gear: [0, 1, 2, 3].map(function (g) { var c = gearPic(g); return c ? [c.width, c.height] : null; }),
+             box: cardView === 'shop' ? shopBox : null, W: W, H: H, big: BIG, taps: buttons.map(function (b) { return [b.x, b.y, b.w, b.h]; }) };
+  };
+
   // ------------------------------------------------------------------ 100% checklist
   var listOpen = load('sd.listOpen', 'heart'), hintStart = 0;
   /** The 100% checklist rows [key, name, have, of] and the overall percentage (PROGRESS tab and the ending card). */
@@ -992,16 +1244,27 @@
       y += 2 * (th + 26) + 4;
     }
     if (DUAL || RA) {                                        // Dual 0.62: APP TOUR beside PAUSE GAME while a game is in play (the tour is about it)
-      var tourW = TOUR_OK && st && st.inGame ? Math.floor((p.w - 4) / 2) : 0;
-      button(RA ? 'RETROARCH MENU' : 'PAUSE GAME', x, y, tourW ? p.w - tourW - 4 : p.w, function () { N.menu(); });
-      if (tourW) button('APP TOUR', x + p.w - tourW, y, tourW, function () { tourStart(); });
+      var tourW = TOUR_OK && st && st.inGame ? Math.floor((p.w - 4) / 2) : 0, menuL = RA ? 'RETROARCH MENU' : 'PAUSE GAME';
+      // Link 0.21: RETROARCH MENU is too long for half the row (panes under 244 px): APP TOUR takes what it leaves, and a row
+      // of its own only where that's less than its label (no pane is that narrow today)
+      var menuW = menuL.length * 8 + 8;
+      if (RA && tourW && p.w - tourW - 4 < menuW) tourW = p.w - 4 - menuW >= 9 * 8 ? p.w - 4 - menuW : -1;
+      button(menuL, x, y, tourW > 0 ? p.w - tourW - 4 : p.w, function () { N.menu(); });
+      if (tourW > 0) button('APP TOUR', x + p.w - tourW, y, tourW, function () { tourStart(); });
       y += 16;
+      if (tourW < 0) { button('APP TOUR', x, y, p.w, function () { tourStart(); }); y += 16; }
     }
     if (DUAL && N.overlay && N.overlay()) { button('BACK TO GAME', x, y, p.w, function () { N.close(); }); y += 16; }
     if (RA) {
       button('PICK ROM', x, y, p.w, function () { N.pickRom(); }); y += 16;
     }
     y += 2;
+    if (RA) {      // Link 0.21: under the buttons SAVED n or LOADED n first, then the version line, each only where it fits (Dual
+      var msg = optMsgT > tickN ? optMsg : '', room = p.y + p.h - y;   // 0.60's rule): a boss strip on a 256 x 223 page leaves one line or none
+      if (room >= (msg ? 18 : 8)) G.text(ctx, 'SHANTAE LINK ' + N.version(), x, y, C.grey);
+      if (msg && room >= 8) G.text(ctx, msg, x, room >= 18 ? y + 10 : y, C.gold);
+      return;
+    }
     if (!(DUAL && !RA) || y + 8 <= p.y + p.h) G.text(ctx, 'SHANTAE LINK ' + (DUAL || RA ? N.version() : ''), x, y, C.grey);   // Dual 0.60: unless the cards took its room
     if (optMsgT > tickN && !(DUAL && !RA)) G.text(ctx, optMsg, x, y + 10, C.gold);   // Dual 0.60: in the line under the cards
   }
@@ -1117,7 +1380,9 @@
    * tap, what a screen does etc." The Dual Playbook's tour (Xenogears, Secret of Mana Dual 0.30-0.31), as the launcher's
    * (menu.js): a card with SKIP (BACK after the first) and NEXT (DONE on the last), and a gold frame (#ffd23c) round the part
    * it talks about, the rest dimmed; the card in the bigger room above or below the frame, or beside a tall one. Shantae
-   * Dual only (DUAL && !RA): in Shantae Link nothing of it is drawn or recorded. It starts by itself once a game has been in
+   * Dual, and Shantae Link since 0.21 ("Bring LINK up to date", Dec 17), with its own words where it differs (RetroArch's
+   * state slots and menu, its fast-forward, a dance list without auto dance) and a tour of its setup screen as well (below:
+   * the Dual Playbook's start-screen tour for Link apps). It starts by itself once a game has been in
    * play for 3 s with nothing else up (a boss, the dance list, the ending, the pause menu), until it has been seen to the end
    * or skipped (localStorage sd.tour); APP TOUR in OPTIONS shows it again. Each step picks the tab it is about before the
    * page draws, and the parts the page draws say where they are (mark()); the steps come from the layout, never from what
@@ -1125,10 +1390,10 @@
    * the dance list or the ending hides the tour until they're gone. The player's tab, map view and map card come back at
    * the end. Touch only, as the rest of the page. Words: whole sentences in the game's letters (it has lower case), the
    * page's buttons and labels in capitals as they read on the screen. */
-  var TOUR_OK = DUAL && !RA, tourAt = -1, tourBox = {}, tourCard = null, tourBack = null, tourCalmT = 0, tourFrames = -1;
+  var TOUR_OK = DUAL || RA, tourAt = -1, tourBox = {}, tourCard = null, tourBack = null, tourCalmT = 0, tourFrames = -1;
   var tourDone = TOUR_OK && !!load('sd.tour', 0);
   function mark(k, x, y, w, h) { if (TOUR_OK) tourBox[k] = [x, y, w, h]; }
-  function tourLive() { return tourAt >= 0 && !!st && st.inGame && !credits && !boss.length && !dancePop; }
+  function tourLive() { return tourAt >= 0 && !!st && st.inGame && !credits && !boss.length && !dancePop && !quietOn && !shop; }   // 0.65: it waits out a quiet screen (0.66: a shop)
   /** [id, title, words, tab, map view, the part it frames (mark()'s key)]. */
   function tourSteps() {
     var side = !!layout.side, list = [], pw = Math.floor(layout.pane.w / 8) * 8 - 20;
@@ -1149,10 +1414,16 @@
     }
     list.push(['progress', 'PROGRESS', 'ITEMS shows what is left to collect, with hints. ' + mobs + ' lists the game\'s enemies and lights up each one you meet. STORY gives a hint for what to do next. STATS shows your play time, gems and more.',
       'list', null, 'views']);
-    list.push(['dances', 'DANCES', 'The music note opens your list of dances. Tap one you have learned and Shantae dances it for you. When you press Select to dance, the list opens by itself.',
+    list.push(['dances', 'DANCES', RA
+      ? 'The music note opens your list of dances, with the buttons for each one: press Select, then each button on the beat. When you press Select to dance, the list opens by itself.'
+      : 'The music note opens your list of dances. Tap one you have learned and Shantae dances it for you. When you press Select to dance, the list opens by itself.',
       'list', null, 'note']);
-    if (N.ff) list.push(['ff', 'FAST-FORWARD', 'Tap this to run the game three times as fast, with no sound. Tap it again to go back to normal speed.', 'list', null, 'ff']);
-    list.push(['options', 'OPTIONS', 'The gear opens OPTIONS: your four save state slots, PAUSE GAME for the pause menu, and APP TOUR to see this tour again. Tap the gear again to go back.',
+    if (N.ff) list.push(['ff', 'FAST-FORWARD', RA
+      ? 'Tap this to turn RetroArch\'s fast-forward on. Tap it again to go back to normal speed.'
+      : 'Tap this to run the game three times as fast, with no sound. Tap it again to go back to normal speed.', 'list', null, 'ff']);
+    list.push(['options', 'OPTIONS', RA
+      ? 'The gear opens OPTIONS: RetroArch\'s state slots 1 to 4, RETROARCH MENU for RetroArch\'s own menu, APP TOUR to see this tour again, and PICK ROM. Tap the gear again to go back.'
+      : 'The gear opens OPTIONS: your four save state slots, PAUSE GAME for the pause menu, and APP TOUR to see this tour again. Tap the gear again to go back.',
       'options', null, 'gear']);
     return list;
   }
@@ -1188,7 +1459,7 @@
     var f = st ? st.frames : -1, moved = f !== tourFrames;
     tourFrames = f;
     if (tourAt >= 0 || tourDone) { tourCalmT = 0; return; }
-    var calm = moved && !!st && st.inGame && !credits && !boss.length && !dancePop && !(autoDance && Date.now() < autoDance.until);
+    var calm = moved && !!st && st.inGame && !credits && !boss.length && !dancePop && !quietOn && !shop && !(autoDance && Date.now() < autoDance.until);
     if (!calm) tourCalmT = 0;
     else if (!tourCalmT) tourCalmT = Date.now();
     else if (Date.now() - tourCalmT >= 3000) tourStart();
@@ -1239,9 +1510,10 @@
   }
   /** The card over the page, everything dimmed but the framed part. Its whole-screen catch-all goes in before its buttons (a
    *  tap acts on the last button hit): nothing under the card answers while it's up. The buttons grow with LINK BUTTONS. */
-  function drawTour() {
-    var list = tourSteps(), i = Math.min(tourAt, list.length - 1), s = list[i], last = i === list.length - 1, r = tourBox[s[5]] || null;
-    tourAt = i;
+  function drawTour() { tourAt = drawTourCard(tourSteps(), tourAt, tourStep, 'link'); }
+  /** One step's card from list (tourSteps' shape) over what was just drawn; step(d) answers its buttons. Gives the step shown. */
+  function drawTourCard(list, at, step, kind) {
+    var i = Math.min(at, list.length - 1), s = list[i], last = i === list.length - 1, r = tourBox[s[5]] || null;
     if (r) { var rx = Math.max(3, r[0]), ry = Math.max(3, r[1]); r = [rx, ry, Math.min(W - 3, r[0] + r[2]) - rx, Math.min(H - 3, r[1] + r[3]) - ry]; }   // the frame on the screen
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     if (r) {
@@ -1258,10 +1530,48 @@
     var bw = (w - 18) >> 1, by = y + h - 7 - bh, left = i ? 'BACK' : 'SKIP', right = last ? 'DONE' : 'NEXT';
     tourButton(left, x + 7, by, bw, bh, false);
     tourButton(right, x + w - 7 - bw, by, bw, bh, true);
-    tap(x + 7, by, bw, bh, function () { tourStep(-1); });
-    tap(x + w - 7 - bw, by, bw, bh, function () { tourStep(1); });
-    tourCard = { step: i, of: list.length, id: s[0], title: s[1], text: s[2], lines: c.lines, r: r, card: [x, y, w, h], at: c.at,
+    tap(x + 7, by, bw, bh, function () { step(-1); });
+    tap(x + w - 7 - bw, by, bw, bh, function () { step(1); });
+    tourCard = { kind: kind, step: i, of: list.length, id: s[0], title: s[1], text: s[2], lines: c.lines, r: r, card: [x, y, w, h], at: c.at,
                  buttons: [[left, x + 7, by, bw, bh], [right, x + w - 7 - bw, by, bw, bh]] };
+    return i;
+  }
+  /* Shantae Link 0.21: the setup screen's tour (Dual Playbook 14: "Link apps get the same two, with their setup or start
+   * screen in the launcher's place"; 03 "App tours"). On raIdle, the screen shown while the game can't be read: what the
+   * app is, the line that says what it waits for, RetroArch's settings, PICK ROM, and the TOUR button (top right) that shows
+   * it again. It starts by itself once that screen has been up for 1.5 s (not in the moment before a running game is
+   * first read), until it has been seen to the end or skipped (localStorage sd.setupTour). When the game can be read the
+   * Link screen takes over and the tour hides at its step, for the next time the setup screen shows. */
+  var setupAt = -1, setupDone = RA && !!load('sd.setupTour', 0), setupSince = 0;
+  function setupSteps() {
+    var s = N.raStatus ? N.raStatus() : {}, list = [];
+    // Words: linkapp/README.md "Setting up". Short enough that on a 256 x 223 page (the Retroid Pocket Duo's lower screen)
+    // each card fits above or below its part at every LINK BUTTONS size: RetroArch's settings in two steps for that.
+    list.push(['welcome', 'SHANTAE LINK', 'Shantae Link follows Shantae (USA) while RetroArch plays it on this device: a live map, her items and dances, and your progress. It reads the game through RetroArch\'s network commands. Tap to use it: your controller stays with RetroArch.', null, null, '']);
+    list.push(['why', 'STATUS', 'These lines say what the link waits for: your ROM, an answer from RetroArch, Shantae (USA) running there, or a core it can read. Then the Link screen takes over.', null, null, 'why']);
+    list.push(['network', 'NETWORK', 'Turn on NETWORK COMMANDS in RetroArch\'s SETTINGS, NETWORK, with port 55355. A nightly build keeps it on.', null, null, 'network']);
+    list.push(['core', 'THE GAME', 'Then load Shantae (USA) in RetroArch with the Gambatte or mGBA core. The app is tested with those two.', null, null, 'core']);
+    list.push(s.rom
+      ? ['rom', 'NEW ROM', 'Tap NEW ROM to pick another file: your Shantae (USA) ROM, the one RetroArch plays. The app draws its map, letters, icons and pictures from it, so nothing from the game comes with the app.', null, null, 'rom']
+      : ['rom', 'PICK ROM', 'Tap PICK ROM to choose your Shantae (USA) ROM, the one RetroArch plays. The app draws its map, letters, icons and pictures from it, so nothing from the game comes with the app.', null, null, 'rom']);
+    list.push(['again', 'TOUR', 'When the game runs, the Link screen has a tour of its own, after a few seconds of play. Tap TOUR to see this one again.', null, null, 'tour']);
+    return list;
+  }
+  function setupStep(d) {
+    var n = setupSteps().length;
+    if (setupAt + d < 0 || setupAt + d >= n) { setupAt = -1; setupDone = true; save('sd.setupTour', 1); return; }
+    setupAt += d;
+  }
+  /** On each drawing of the setup screen: the first tour starts by itself after 1.5 s of it. */
+  function setupTick() {
+    if (!RA || setupDone || setupAt >= 0) return;
+    if (!setupSince) setupSince = Date.now();
+    else if (Date.now() - setupSince >= 1500) setupAt = 0;
+  }
+  if (RA) {      // tests (tests/tourtest.py): as _linkTour / _linkTourGo / _linkTourReset, for the setup screen's tour
+    window._setupTour = function () { return { card: tourCard && tourCard.kind === 'setup' ? tourCard : null, at: setupAt, seen: setupDone, stored: load('sd.setupTour', 0), steps: setupSteps(), box: tourBox, W: W, H: H }; };
+    window._setupTourGo = function (n) { setupAt = n; if (n < 0) setupSince = 0; draw(); };
+    window._setupTourReset = function () { try { store.removeItem('sd.setupTour'); } catch (e) {} setupAt = -1; setupDone = false; setupSince = 0; draw(); };
   }
   // tests (tests/tourtest.py): _linkTour() is the last draw's card (null when none showed), the step, the steps and where the
   // parts were drawn; _linkTourGo(n) shows step n (starting the tour if it's off; -1 ends it without marking it seen);
@@ -1303,12 +1613,54 @@
                  dev: !!(N && N.devUsed && N.devUsed()), saved: false, sig: null, sw: 0, sh: 0 };
       if (statsDirty) { save('sd.stats', stats); statsDirty = false; }
     }
-    if (!credits && was) { report = null; drawing = null; }
+    if (!credits && was) {
+      report = null; drawing = null;
+      if (compact) { compact = false; if (N.panelCompact) N.panelCompact(false); if (N.panel) N.panel(false); }   // a new game: the panel goes
+    }
+  }
+  // 0.65, SINGLE SCREEN (Dual Playbook 05 "the end card shrinks after it's signed", Wario Land 2 Dual 0.22's): SAVE shrinks
+  // the panel to a box at the screen's right edge (N.panelCompact, MainActivity: 4:3, 30% of the height) with only the time,
+  // the date and the signature, so the credits show. A tap on the box brings the whole card back, saved, with CLOSE;
+  // CLOSE, or shutting the panel while the box is up (the arrow, LINK PANEL, Back, the pause menu: onPanelShut), shuts the
+  // card for the rest of the credits (report.shut: the card shows while they run, so it needs the latch).
+  var compact = false, cardBox = {};
+  function setCompact(on) {
+    if (compact === on) return;
+    compact = on;
+    if (N && N.panelCompact) N.panelCompact(on);
+  }
+  window.onPanelShut = function () { if (compact) { compact = false; closeCard(); draw(); } };
+  /** The signed card, small: the time as large as fits (up to 6x), the date under it (up to 3x), then the signature. */
+  function drawCompact() {
+    var r = report;
+    ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
+    G.frame(ctx, 0, 0, Math.floor(W / 8), Math.floor(H / 8), BOX);
+    var ts = Math.max(1, Math.min(6, Math.floor((W - 24) / (r.clock.length * 8))));
+    var ds = Math.max(1, Math.min(3, Math.floor((W - 24) / (r.date.length * 8))));
+    G.textC(ctx, r.clock, W / 2, 12, C.gold, ts);
+    G.textC(ctx, r.date, W / 2, 12 + 8 * ts + 5, C.white, ds);
+    var top = 12 + 8 * ts + 5 + 8 * ds + 6, aw = W - 24, ah = Math.floor(H / 8) * 8 - 12 - top, im = r.sigCrop;
+    cardBox = { compact: true, clock: [Math.round(W / 2 - r.clock.length * 4 * ts), 12, r.clock.length * 8 * ts, 8 * ts], ts: ts, ds: ds,
+                date: [Math.round(W / 2 - r.date.length * 4 * ds), 12 + 8 * ts + 5, r.date.length * 8 * ds, 8 * ds], sig: null };
+    if (im && ah > 4) {
+      var k = Math.min(4, aw / im.width, ah / im.height);
+      if (k >= 1) k = Math.floor(k);
+      var iw = Math.max(1, Math.round(im.width * k)), ih = Math.max(1, Math.round(im.height * k));
+      var ix = Math.round((W - iw) / 2), iy = Math.round(top + (ah - ih) / 2);
+      ctx.imageSmoothingEnabled = false;
+      // four times, a pixel apart: the 1 px pen line stays whole when the box shows the page smaller than its pixels
+      for (var d = 0; d < 4; d++) ctx.drawImage(im, ix + (d & 1), iy + (d >> 1), iw, ih);
+      cardBox.sig = [ix, iy, iw + 1, ih + 1];
+    }
+    tap(0, 0, W, H, function () { setCompact(false); });
   }
   function endingCard() {
     var r = report; if (!r) return;
+    // 0.65 (Dual Playbook 05 "End report"): the date and time beside the signature field, on its row, on every screen shape;
+    // Shantae Link's card too since 0.21 (it kept them over the rows). SINGLE SCREEN's small box is Dual's alone
+    var dual = DUAL && !RA, beside = DUAL || RA;
     var P = panel(4, 4, W - 8, H - 8, 'QUEST COMPLETE'), cx = P.x + P.w / 2, y = P.y;
-    G.textC(ctx, r.date + '  ' + r.clock, cx, y, C.white); y += 13;
+    if (!beside) { G.textC(ctx, r.date + '  ' + r.clock, cx, y, C.white); y += 13; }
     var full = function (k) { var row = r.rows.filter(function (q) { return q[0] === k; })[0]; return row ? [row[2] + '/' + row[3], row[2] >= row[3] ? C.green : C.white] : ['-', C.white]; };
     var rows = [['PLAY TIME', hms(r.frames), C.white], ['COMPLETION', r.percent + '%', r.percent >= 100 ? C.green : C.gold],
                 ['HEART HOLDERS'].concat(full('heart')), ['FIREFLIES'].concat(full('firefly')),
@@ -1323,19 +1675,42 @@
       G.text(ctx, lab, x0, y + rr * rh, C.lgrey); G.textR(ctx, row[1], x1, y + rr * rh, row[2]);
     });
     y += per * rh + 2;
-    if (r.dev) { G.textC(ctx, 'DEV CODES USED', cx, y, C.red); y += 10; }
+    if (r.dev && !beside) { G.textC(ctx, 'DEV CODES USED', cx, y, C.red); y += 10; }
     y += 2;
     // signature field
     G.text(ctx, r.saved ? 'SIGNED' : 'SIGN YOUR NAME', P.x, y, r.saved ? C.green : C.ink);
+    if (r.dev && beside) G.textR(ctx, 'DEV CODES USED', P.x + P.w, y, C.red);     // 0.65: on this row, so the field keeps its size
     y += 10;
-    var bx = P.x, bw = P.w, by = y, bh = Math.max(28, P.y + P.h - y - 16);         // same size once saved, so the drawing stays
-    if (!r.sig || r.sw !== bw || r.sh !== bh) { r.sig = new Uint8Array(bw * bh); r.sw = bw; r.sh = bh; }
+    var dw = beside ? 88 : 0;                                                        // the date's column: 10 letters and a gap
+    var bx = P.x, bw = P.w - dw, by = y, bh = Math.max(28, P.y + P.h - y - 16);    // same size once saved, so the drawing stays
+    var asSaved = r.saved && r.sig && (r.sw !== bw || r.sh !== bh) && r.sigCrop;   // a saved card on another screen shape
+    if (!asSaved && (!r.sig || r.sw !== bw || r.sh !== bh)) {
+      // 0.65: a new screen shape stretches the drawing to fit (Super Mario Advance Dual 0.32's), both ways round: shrinking
+      // keeps thin lines, growing leaves no gaps. It used to start a blank field
+      var old = r.sig, ow = r.sw, oh = r.sh; r.sig = new Uint8Array(bw * bh); r.sw = bw; r.sh = bh;
+      if (old && ow && oh) {
+        for (var k0 = 0; k0 < old.length; k0++) if (old[k0]) r.sig[Math.floor(Math.floor(k0 / ow) * bh / oh) * bw + Math.floor((k0 % ow) * bw / ow)] = 1;
+        for (var qy = 0; qy < bh; qy++) for (var qx = 0; qx < bw; qx++) if (old[Math.floor(qy * oh / bh) * ow + Math.floor(qx * ow / bw)]) r.sig[qy * bw + qx] = 1;
+      }
+    }
     sigBox = r.saved ? null : { x: bx, y: by, w: bw, h: bh };
+    cardBox = { compact: false, field: [bx, by, bw, bh], date: null, buttons: [] };
     ctx.fillStyle = '#100820'; ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = C.dpurple; ctx.fillRect(bx, by, bw, 1); ctx.fillRect(bx, by + bh - 1, bw, 1); ctx.fillRect(bx, by, 1, bh); ctx.fillRect(bx + bw - 1, by, 1, bh);
     ctx.fillStyle = '#3a2050'; ctx.fillRect(bx + 8, by + bh - 9, bw - 16, 1);          // signing line
     ctx.fillStyle = C.white;
-    for (var k = 0; k < r.sig.length; k++) if (r.sig[k]) ctx.fillRect(bx + (k % bw), by + Math.floor(k / bw), 1, 1);
+    if (asSaved) {                             // the saved signature, as it was signed, centred (smaller if it must be)
+      var sc = r.sigCrop, kk = Math.min(1, (bw - 4) / sc.width, (bh - 4) / sc.height);
+      var siw = Math.max(1, Math.round(sc.width * kk)), sih = Math.max(1, Math.round(sc.height * kk));
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sc, bx + Math.floor((bw - siw) / 2), by + Math.floor((bh - sih) / 2), siw, sih);
+    } else for (var k = 0; k < r.sig.length; k++) if (r.sig[k]) ctx.fillRect(bx + (k % bw), by + Math.floor(k / bw), 1, 1);
+    if (beside) {                              // the date over the time (2x), in the middle of the field's height
+      var dx = bx + bw + 8, mid = by + Math.floor(bh / 2);
+      G.text(ctx, r.date, dx, mid - 14, C.white);
+      G.textC(ctx, r.clock, dx + 40, mid - 2, C.gold, 2);
+      cardBox.date = [dx, mid - 14, 80, 28];
+    }
     if (!r.saved) {
       var ty = by + bh + 3;
       button('CLEAR', P.x + P.w - 108, ty, 48, function () { r.sig.fill(0); });
@@ -1347,9 +1722,37 @@
         hall.push({ sig: oc.toDataURL('image/png'), date: r.date, clock: r.clock, t: r.t, frames: r.frames, percent: r.percent,
                     monsters: r.monsters, deaths: r.deaths, dev: r.dev });
         hall = hall.slice(-20); save('sd.hall', hall); r.saved = true; sigBox = null;
+        r.sigCrop = cropSig(r.sig, bw, bh);
+        if (dual && N.panelCompact && N.panelOn && N.panelOn()) setCompact(true);     // SINGLE SCREEN: out of the credits' way
       });
+      cardBox.buttons = [['CLEAR', P.x + P.w - 108, ty, 48, 12], ['SAVE', P.x + P.w - 52, ty, 52, 12]];
+    } else if (dual && N.panelCompact && N.panelOn && N.panelOn()) {
+      // 0.65: SINGLE SCREEN's panel, the card back from its small box: CLOSE shuts it for the rest of the credits
+      var cy = by + bh + 3;
+      button('CLOSE', P.x + P.w - 52, cy, 52, closeCard);
+      cardBox.buttons = [['CLOSE', P.x + P.w - 52, cy, 52, 12]];
     }
   }
+  function closeCard() { if (report) report.shut = true; drawing = null; setCompact(false); }
+  /** The signature cut to its ink, white on clear, for the small box. */
+  function cropSig(px, w, h) {
+    var x0 = w, x1 = -1, y0 = h, y1 = -1;
+    for (var k = 0; k < px.length; k++) if (px[k]) { var x = k % w, y = Math.floor(k / w);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) return null;
+    var c = document.createElement('canvas'); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
+    var cx2 = c.getContext('2d'); cx2.fillStyle = '#fff';
+    for (var q = 0; q < px.length; q++) if (px[q]) cx2.fillRect(q % w - x0, Math.floor(q / w) - y0, 1, 1);
+    return c;
+  }
+  // tests/cardsmalltest.py: the card's parts as last drawn (page pixels), what the page shows, its tap targets
+  var cardView = '';
+  window._linkCard = function () {
+    return { credits: credits, report: report ? { saved: report.saved, shut: !!report.shut, date: report.date, clock: report.clock,
+             ink: report.sig ? report.sig.reduce(function (a, v) { return a + v; }, 0) : 0 } : null,
+             compact: compact, view: cardView, box: cardBox, W: W, H: H, tab: tab,
+             taps: buttons.map(function (b) { return [b.x, b.y, b.w, b.h]; }) };
+  };
   function sigPlot(x0, y0, x1, y1) {           // Bresenham line in logical pixels, 1 px pen
     var r = report, b = sigBox; if (!r || !b) return;
     var dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
@@ -1411,20 +1814,94 @@
     ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
     G.textC(ctx, 'Shantae', W / 2 + 1, y + 1, C.dred, 2); G.textC(ctx, 'Shantae', W / 2, y, C.gold, 2);
     G.textC(ctx, 'LINK FOR RETROARCH', W / 2, y + 20, C.purple); y += 40;
+    var wy = y, ww = why[0].length;
     G.textC(ctx, why[0], W / 2, y, s.problem && s.problem !== 'norom' ? C.red : C.ink); y += 11;
-    if (window.raRomMsg && /rom/.test(s.problem)) { G.textC(ctx, window.raRomMsg.substr(0, Math.floor(W / 8)), W / 2, y, C.red); y += 11; }
-    else if (why[1]) { G.textC(ctx, why[1], W / 2, y, C.grey); y += 11; }
+    if (window.raRomMsg && /rom/.test(s.problem)) { var rm = window.raRomMsg.substr(0, Math.floor(W / 8)); ww = Math.max(ww, rm.length); G.textC(ctx, rm, W / 2, y, C.red); y += 11; }
+    else if (why[1]) { ww = Math.max(ww, why[1].length); G.textC(ctx, why[1], W / 2, y, C.grey); y += 11; }
+    mark('why', Math.floor(W / 2 - ww * 4) - 2, wy - 2, ww * 8 + 4, y - wy + 1);              // 0.21: the setup tour's parts
     y += 6;
-    var x = Math.max(4, Math.floor((W - 30 * 8) / 2));
+    var x = Math.max(4, Math.floor((W - 30 * 8) / 2)), sy = y;
     [['USE RETROARCH NIGHTLY', C.teal], ['1 SETTINGS > NETWORK >', C.white], ['  NETWORK COMMANDS: ON', C.white],
      ['2 COMMAND PORT 55355', C.white], ['3 CORE: GAMBATTE OR MGBA', C.white], ['4 LOAD SHANTAE (USA)', C.white]]
       .forEach(function (l) { G.text(ctx, l[0], x, y, l[1]); y += 11; });
+    // the first four lines, then the last two: the gold line between them falls in the 3 px gap between two lines
+    mark('network', x - 2, sy - 2, 22 * 8 + 4, 4 * 11 - 2);
+    mark('core', x - 2, sy + 4 * 11, 24 * 8 + 4, 2 * 11 - 2);
     var bw = Math.min(120, Math.floor((W - 12) / 2)), by = H - 30;   // 0.6: RetroArch is always this device's port 55355
     button(s.rom ? 'NEW ROM' : 'PICK ROM', W / 2 - bw / 2, by, bw, function () { N.pickRom(); });
+    mark('rom', Math.round(W / 2 - bw / 2), by, bw, 12);
     if (s.version) G.textC(ctx, ('RETROARCH ' + s.version).substr(0, Math.floor(W / 8)), W / 2, H - 12, C.grey);
+    button('TOUR', W - 44, 4, 40, function () { setupAt = 0; });     // 0.21: the setup screen's tour again (top right)
+    mark('tour', W - 44, 4, 40, 12);
+    setupTick();
   }
+  // ------------------------------------------------------------------ the quiet screen (0.65, Dual Playbook 05 "Quiet screen")
+  // Shantae Dual, and Shantae Link since 0.21 once it can read the game (until then its setup screen says what's missing;
+  // the title and file select were its waiting screen, now quiet as in Dual). When there's nothing to follow here: the game's
+  // logo from the ROM (buildLogo) at half opacity, its ink centred both ways on the page's night sky, and only the FF tab to
+  // tap, in its corner of the tab bar. In SINGLE SCREEN the app's slide arrow is the other thing to tap; over the game (the
+  // overlay) BACK TO GAME is, the overlay's way out as the arrow is the panel's. When (SHANTAE-RAM.md "Quiet screen"):
+  //  - no game running; the title and file select (not in play and no hearts yet, as the waiting screen was);
+  //  - the opening's intro ($C39D 1);
+  //  - talk: $C39D 5 off a town street (the streets are walked in 5);
+  //  - in play, a scene holding her ($CB70) or a room change or scripted moment ($C3D5 1, which stops the day's clock: set from
+  //    the step that starts an area change to the end of its fade-in; $C3D5 2 stops it all through the Tinkertank's fight);
+  //  - on the game's own menus ($C39D 0 with hearts) only for a scene: the inventory sets $C3D5 too, and the page stays;
+  //  - the rest of an ending whose card was closed.
+  // A held moment goes quiet after two polls (0.2 s) and back after three, so a one-poll blip doesn't flash.
+  // Paused (the pause menu over the game) isn't quiet: the last view stays, at 40%, with nothing to tap (draw()).
+  var quietOn = false, quietRun = 0, quietOff = 0, quietBox = null;
+  function quietHeld() {
+    if (st.state === 1) return true;
+    var f = N.mem('CB70:1,C3D5:1'), ok = f && f.length >= 4, cut = ok ? parseInt(f.substr(0, 2), 16) : 0, scr = ok && parseInt(f.substr(2, 2), 16) === 1;   // 1 only: the Tinkertank's fight is played with $C3D5 2
+    if (st.state === 2) return !!(cut || scr);
+    if (st.state === 5) return !!(cut || scr) || !(window.ShantaeMap && ShantaeMap.onStreet && ShantaeMap.onStreet(N));
+    return !!cut;
+  }
+  function quietTick() {
+    if (!DUAL && !RA) { quietOn = false; return; }
+    if (!st || (credits ? !!(report && report.shut) : !st.inGame && !st.maxHearts)) { quietOn = true; quietRun = quietOff = 0; return; }
+    if (!credits && quietHeld()) { quietOff = 0; if (++quietRun >= 2) quietOn = true; return; }
+    quietRun = 0;
+    if (quietOn && (++quietOff >= 3 || credits)) quietOn = false;   // the end card shows at once
+    if (!quietOn) quietOff = 0;
+  }
+  function drawQuiet() {
+    cardView = 'quiet'; sigBox = null;
+    ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
+    buildLogo();
+    var A = 0.5, barH = H - layout.tabY, lw = logo ? logo.w : 56, lh = logo ? logo.h : 8;   // no logo: the name, 7 letters
+    var s = Math.max(1, Math.min(3, Math.floor(Math.min((W - 16) / lw, (H - 2 * barH - 16) / lh))));
+    var x = Math.round((W - lw * s) / 2), y = Math.round((H - lh * s) / 2);
+    for (var i = 0; i < 24; i++) {                       // the night sky's stars (the waiting screen's, held still), off the logo
+      var sx = (i * 97 + 31) % W, sy = (i * 53 + 17) % H;
+      if (sx >= x - 3 && sx < x + lw * s + 3 && sy >= y - 3 && sy < y + lh * s + 3) continue;
+      if ((Math.floor(tickN / 4) + i * 7) % 24 < 16) { ctx.fillStyle = [C.gold, C.purple, C.white][i % 3]; ctx.fillRect(sx, sy, 1, 1); }
+    }
+    ctx.save(); ctx.globalAlpha = A; ctx.imageSmoothingEnabled = false;
+    if (logo) ctx.drawImage(logo.img, x, y, lw * s, lh * s);
+    else G.text(ctx, 'Shantae', x, y, C.gold, s);
+    ctx.restore();
+    quietBox = { x: x, y: y, w: lw * s, h: lh * s, s: s, rom: !!logo, alpha: A, ink: logo ? logo.ink : 0 };
+    var cell = Math.round(28 * BIG);
+    quietBox.ff = N && N.ff ? [W - cell, layout.tabY, cell, H - layout.tabY] : null;
+    if (quietBox.ff) ffButton(W - cell, layout.tabY, cell, H - layout.tabY);
+    if (N.overlay && N.overlay()) button('BACK TO GAME', W / 2 - 50, H - 30, 100, function () { N.close(); });
+    danceTick();
+  }
+  // tests/quiettest.py: what the quiet screen drew (page pixels) and what can be tapped
+  window._linkQuiet = function () {
+    return { on: quietOn, view: cardView, box: quietBox, W: W, H: H, tab: tab, big: BIG, paused: !!(N && N.paused && N.paused()), boss: boss.length,
+             logo: logo ? { w: logo.w, h: logo.h, ink: logo.ink } : null, taps: buttons.map(function (b) { return [b.x, b.y, b.w, b.h]; }) };
+  };
+
   function draw() {
     drawPage();
+    // 0.65: the pause menu is over the game: the last view at 40%, no taps. Shantae Link 0.21: RetroArch paused (its
+    // GET_STATUS says PAUSED: ra.js paused()), over a game it can read (its setup screen stays as it is)
+    if ((DUAL && !RA || RA && st) && N.paused && N.paused()) {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H); buttons = []; sigBox = null;
+    }
     if (!hangMsg) return;
     ctx.fillStyle = C.dred; ctx.fillRect(0, 0, W, 24);
     G.textC(ctx, 'THE APP FROZE LAST TIME: TAP', W / 2, 3, C.white);
@@ -1439,9 +1916,17 @@
     // the title screen and file select (0.47 / Link 0.14): no game in memory yet (not in play and no hearts, as the 3DS
     // port), so the waiting screen instead of an empty status. The gear still opens OPTIONS (state slots).
     var waiting = !!st && !st.inGame && !st.maxHearts && !credits;
+    if (st) setupSince = 0;                              // Link 0.21: the setup tour waits for 1.5 s of its screen in a row
+    if ((DUAL || RA) && shop && st && !credits) { drawShop(); return; }   // 0.66: a shop's list is up (in its talk: else quiet)
+    // 0.65: the quiet screen; Shantae Link 0.21 too, once the game can be read (before that, its setup screen says why not)
+    if ((DUAL && !RA ? !st || quietOn : RA && !!st && quietOn) && !(credits && !(report && report.shut))) { drawQuiet(); return; }
     if (!st || (waiting && tab !== 'options')) {
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-      if (RA && !st) { raIdle(); return; }
+      if (RA && !st) {                                   // Shantae Link's setup screen, and its tour over it (0.21)
+        raIdle();
+        if (setupAt >= 0) setupAt = drawTourCard(setupSteps(), setupAt, setupStep, 'setup');
+        return;
+      }
       idle(DUAL || RA ? 'WAITING FOR THE GAME' : 'SHANTAE DUAL ONLY', DUAL || RA ? 'START OR CONTINUE A GAME' : '');
       if (waiting && BIG > 1) { var gw = Math.round(28 * BIG); gearButton(W - 4 - gw, 4, gw, Math.round(16 * BIG), true); }   // no tab bar here
       else if (waiting) gearButton(layout.pane.x + Math.floor(layout.pane.w / 8) * 8 - 20, layout.pane.y - 2);
@@ -1449,7 +1934,12 @@
       return;
     }
     ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
-    if (credits) { endingCard(); return; }
+    if (credits && !(report && report.shut)) {                 // 0.65: a card shut with SINGLE SCREEN's panel stays shut
+      cardView = compact && report && report.saved ? 'small' : 'card';
+      if (cardView === 'small') drawCompact(); else endingCard();
+      return;
+    }
+    cardView = 'page';
     sigBox = null;
     if (layout.side && !waiting) { var sp = panel(layout.side.x, layout.side.y, layout.side.w, layout.side.h, 'SHANTAE'); drawStatus(sp); }
     var title = { status: 'SHANTAE', items: 'ITEMS', dances: 'DANCES', world: worldView === 'map' ? 'MAP' : 'SIGNPOSTS', list: 'PROGRESS', options: 'OPTIONS' }[tab];

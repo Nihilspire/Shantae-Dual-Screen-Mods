@@ -16,6 +16,13 @@ const unsigned char *gbx_wram(void);
 const unsigned char *gbx_vram(void);
 const unsigned char *gbx_cgbpal(int obj);
 extern int gbx_overclock;           /* cpu.cpp (Dual patch): CPU cycle divisor shift, 0 = off */
+#ifdef SD_REWIND                    /* REWIND (0.65, rewind.c): the Android library and the desktop driver */
+#define RW_TAKE() rw_take()
+#define RW_CLEAR() rw_clear()
+#else                               /* the 3DS build (native/ctr) shares this file and has no rewind.c */
+#define RW_TAKE() ((void)0)
+#define RW_CLEAR() ((void)0)
+#endif
 
 static char sysdir[512] = ".", savedir[512] = ".";
 static uint16_t fb[160 * 144];
@@ -115,6 +122,7 @@ int gb_load_mem(const void *data, size_t n, const char *path) {
   if (loaded) retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
   alen = 0;
   if (loaded) gb_wide_reset();
+  RW_CLEAR();                                  /* REWIND (0.65): a new game's history starts empty */
   return loaded ? 0 : -3;
 }
 int gb_load(const char *path) {
@@ -125,9 +133,9 @@ int gb_load(const char *path) {
   fclose(f);
   int r = gb_load_mem(b, n, path); free(b); return r;
 }
-void gb_unload(void) { if (loaded) retro_unload_game(); loaded = 0; }
+void gb_unload(void) { if (loaded) retro_unload_game(); loaded = 0; RW_CLEAR(); }
 void gb_wide_reset(void);
-void gb_reset(void) { if (loaded) { retro_reset(); gb_wide_reset(); } }
+void gb_reset(void) { if (loaded) { retro_reset(); gb_wide_reset(); } RW_CLEAR(); }
 void gb_set_pad(unsigned bits) { pad = bits; }
 /* WIDE VIEW (wide.c): the picture with the world around it, for the frame the core just finished. */
 int gb_wide_frame(const uint16_t *native, uint16_t *out);
@@ -135,7 +143,12 @@ void gb_wide_reset(void);
 static uint16_t wfb[(160 + 2 * GB_WIDE_MAX) * 144];
 static int wfb_w, wide_skip;
 void gb_wide_skip(int skip) { wide_skip = skip; }
-void gb_run(void) { if (loaded) { retro_run(); if (fb_new && !wide_skip) wfb_w = gb_wide_frame(fb, wfb); } }
+void gb_run(void) {
+  if (!loaded) return;
+  retro_run();
+  if (fb_new && !wide_skip) wfb_w = gb_wide_frame(fb, wfb);
+  RW_TAKE();                                   /* REWIND (rewind.c): a state into the history, unless this frame drew a step back */
+}
 const uint16_t *gb_frame(int *w, int *h, int *fresh) {
   *fresh = fb_new; fb_new = 0;
   if (wfb_w) { *w = wfb_w; *h = 144; return wfb; }
@@ -172,8 +185,57 @@ const uint8_t *gb_cgbpal(int obj) { static uint8_t z[64]; return loaded ? gbx_cg
 const uint8_t *gb_sram(size_t *n) { *n = loaded ? retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) : 0;
   return *n ? retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL; }
 size_t gb_state_size(void) { return loaded ? retro_serialize_size() : 0; }
-int gb_state_save(void *buf, size_t n) { return loaded && retro_serialize(buf, n); }
-int gb_state_load(const void *buf, size_t n) { int r = loaded && retro_unserialize(buf, n); if (r) gb_wide_reset(); return r; }
+/* gambatte's state: 2 version bytes, a picture (a 3-byte size, then its bytes: none here), then fields to the end, each a
+ * label, NUL, a 3-byte size and its bytes (statesaver.cpp). Where the field with this label lies; 0 if there's none. */
+int gb_state_field(const uint8_t *st, size_t n, const char *label, size_t *off, size_t *len) {
+  if (!st || n < 5) return 0;
+  size_t p = 5 + ((size_t)st[2] << 16 | (size_t)st[3] << 8 | st[4]);
+  while (p < n) {
+    const uint8_t *z = memchr(st + p, 0, n - p);
+    if (!z) return 0;
+    int hit = !strcmp((const char *)st + p, label);
+    p = (size_t)(z - st) + 1;
+    if (p + 3 > n) return 0;
+    size_t k = (size_t)st[p] << 16 | (size_t)st[p + 1] << 8 | st[p + 2];
+    p += 3;
+    if (p + k > n) return 0;
+    if (hit) { *off = p; *len = k; return 1; }
+    p += k;
+  }
+  return 0;
+}
+/* gambatte saves from a SaveState on the stack that it never clears (gambatte.cpp GB::saveState), and an MBC5 cartridge's
+ * save leaves four of its fields alone: MBC1's RAM mode, HuC3's RAM flag and Sachen's two. They held whatever was on the
+ * stack, so two saves of one moment could differ (REWIND's test found it, 0.65). Zeroed for an MBC5 cartridge (Shantae is
+ * one, $0147 = $1B), which never reads them back; any other kind keeps them as saved. */
+static void canon(uint8_t *st, size_t n) {
+  static const char *const name[4] = { "rambmod", "huc3ram", "schnomk", "schnlct" };
+  static size_t at_n, off[4], len[4];
+  if (!rombuf || romsize < 0x150 || ((uint8_t *)rombuf)[0x147] < 0x19 || ((uint8_t *)rombuf)[0x147] > 0x1E) return;
+  if (at_n != n) { for (int i = 0; i < 4; i++) if (!gb_state_field(st, n, name[i], &off[i], &len[i])) len[i] = 0; at_n = n; }
+  for (int i = 0; i < 4; i++) if (len[i]) memset(st + off[i], 0, len[i]);
+}
+int gb_state_save(void *buf, size_t n) { int r = loaded && retro_serialize(buf, n); if (r) canon(buf, n); return r; }
+int gb_state_load(const void *buf, size_t n) { RW_CLEAR(); int r = loaded && retro_unserialize(buf, n); if (r) gb_wide_reset(); return r; }
+/* REWIND's states (rewind.c, 0.65): gambatte's own, as a slot's, but loading one leaves the battery save as it is now, so
+ * going back never undoes the game's own save (Dual Playbook 05 "Combos": "Rewind leaves the cart battery out of what goes
+ * back"). A step is a load to the frontend, so WIDE VIEW's notes go as after any load (porting-log, rewind). */
+size_t gb_raw_state_size(void) { return gb_state_size(); }
+int gb_raw_state_save(void *buf) { size_t n = gb_state_size(); int r = n && retro_serialize(buf, n); if (r) canon(buf, n); return r; }
+static uint8_t *rw_sram; static size_t rw_sram_n;
+int gb_raw_state_load(const void *buf) {
+  size_t n = gb_state_size(), sn; if (!n) return 0;
+  const uint8_t *s = gb_sram(&sn);
+  if (s && sn) {
+    if (rw_sram_n != sn) { free(rw_sram); rw_sram = malloc(sn); rw_sram_n = rw_sram ? sn : 0; }
+    if (rw_sram) memcpy(rw_sram, s, sn);
+  }
+  int r = retro_unserialize(buf, n);
+  s = gb_sram(&sn);
+  if (s && sn && rw_sram && sn == rw_sram_n) memcpy((uint8_t *)s, rw_sram, sn);
+  if (r) gb_wide_reset();
+  return r;
+}
 void gb_set_overclock(int on) { gbx_overclock = on ? 1 : 0; }
 int gb_overclock_supported(void) { return 1; }
 int gb_backend(void) { return 0; }

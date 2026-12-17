@@ -25,6 +25,20 @@ const uint8_t *gb_sram(size_t *n);
 size_t gb_state_size(void);
 int gb_state_save(void *buf, size_t n);
 int gb_state_load(const void *buf, size_t n);
+/* REWIND's states (0.65; gambatte build only): gb_state's, but a load keeps the battery save as it is now. 1 = done. */
+size_t gb_raw_state_size(void);
+int gb_raw_state_save(void *buf);
+int gb_raw_state_load(const void *buf);
+/* Where the field with this label lies in a gambatte state ("sram", "endx"...); 0 if it has none (gambatte build only). */
+int gb_state_field(const uint8_t *st, size_t n, const char *label, size_t *off, size_t *len);
+/* rewind.c: REWIND. rw_take after each frame (gb_run), rw_clear on a load, reset, unload or new game. Built with SD_REWIND
+ * (the Android library and the desktop driver; the 3DS build, which shares gbcore.c, has no rewind.c). */
+void rw_take(void);
+void rw_clear(void);
+void rw_set(int on, int mb, int every);
+void rw_every(int every);
+int rw_step(void);                             /* 1 stepped back, 0 at the oldest, -1 nothing kept */
+void rw_info(int *o10);
 void gb_set_option(const char *key, const char *val);  /* gambatte_* core option */
 void gb_set_overclock(int on);
 #define GB_SNAP_LEN (0x4125 + 192)

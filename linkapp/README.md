@@ -1,4 +1,34 @@
-# Shantae Link 0.20 (RetroArch)
+# Shantae Link 0.21 (RetroArch)
+
+0.21 (Dec 17; the user: "Bring LINK up to date"): Shantae Dual 0.62-0.66's page features, in RetroArch mode too.
+- The shop card (Dual 0.66): while a shop's list is up, the Link screen shows the entry under the cursor: its name and
+  icon, the price, how many she has, the game's own description, and what stops a buy (too few gems, no more will fit,
+  gear she has already). ra.js now asks for `$CC00`'s block with the hot ones, so the card keeps up with the cursor; a hot
+  block is only read while the page asks for it, so it costs nothing elsewhere.
+- The quiet screen (Dual 0.65, Dual Playbook 05): the logo from your ROM at half opacity, FF the only thing to tap, at the
+  title and file select, the opening's intro, scenes, talk and room changes. Until the game can be read, the setup
+  screen still says what's missing.
+- RetroArch paused (`GET_STATUS` says PAUSED): the last view stays, at 40%, with nothing to tap, as Dual's under its pause
+  menu. The setup screen is never dimmed.
+- The app tours (Dual 0.62, Dual Playbook 14). The Link screen's tour, in RetroArch's words where they differ (its state
+  slots and RETROARCH MENU, its fast-forward, the dance list without auto dance): it starts by itself after 3 s of play the
+  first time, and APP TOUR in OPTIONS shows it again (beside RETROARCH MENU, which keeps the room its name needs). And a
+  tour of the setup screen, new here, with a TOUR button at its top right: what the app is, the status lines, RetroArch's
+  settings, PICK ROM, and TOUR. It starts by itself the first time the setup screen has been up for 1.5 s (not in the
+  moment before a running game is first read). The two are marked seen apart (`sd.tour`, `sd.setupTour`).
+- The end card: the date and time beside the signature field, as Dual's since 0.65 (they were over the rows).
+- Known limits: the title has no gear to OPTIONS any more (it's the quiet screen, as in Dual since 0.65; RetroArch's own
+  menu has the state slots). Whether RetroArch says PAUSED while only its menu is open isn't checked: if it says PLAYING
+  there, the page isn't dimmed. Still Dual only: SINGLE SCREEN's small end card and auto dance. The state-slot rows are
+  as before: the Dual Playbook's rules for Link apps wait on the user's decision 7.
+- Tested in headless Chromium, not on a device. `tests/ramock.py` (new) is a fake RetroArch whose status, ROM and frame
+  counter the tests change. tourtest's RetroArch part, 7,634 checks: the Link screen's tour at six shapes and three
+  sizes, when it starts and hides, APP TOUR; the setup tour in all six setup cases. quiettest 730, shoptest 896 (262 in
+  RetroArch mode) and cardsmalltest 293, each with a RetroArch section. bosstest has a new check: OPTIONS under the
+  Tinkertank's boss strip at four shapes and three button sizes, both modes, with LOADED n up. caravantest, buttonstest,
+  openmaptest, linkstatetest and ratest pass, and linktest in both modes and the five setup states. rapagetest against
+  0.20's page: every view is the same pixel for pixel except OPTIONS (APP TOUR beside RETROARCH MENU). The playthrough
+  (a new game to THE END) passes, with the quiet screen at file select.
 
 0.20: Shantae Dual 0.59's page: the fixes from the Nov 30 smoke test (`Renders\Link smoke test 2026-11-30` in the Shantae
 folder). In a boss fight the small bars on the other tabs sit in a strip at the bottom instead of over the page; the
@@ -121,7 +151,7 @@ which builds the page's `window.Native` from RetroArch's network commands. No na
 the player picks their own ROM (for the map, the font and the signposts).
 
 ## Setting up
-1. **RetroArch Nightly** (Stable works, but for Jack its Network Commands setting doesn't stick after a restart).
+1. **RetroArch Nightly** (Stable works, but on one test device its Network Commands setting didn't stick after a restart).
 2. Settings > Network > **Network Commands: ON**, **Network Command Port: 55355**.
 3. Core: **Gambatte** or **mGBA**. Load Shantae (USA) (CRC32 `E994B59B`). GBA mode (core option "Emulated Hardware: GBA") works too.
 4. Start Shantae Link (on the second screen), tap **PICK ROM** and pick the same ROM file.
@@ -150,7 +180,8 @@ The app never takes input focus, so the controller stays with RetroArch.
 | Shantae drawn in her Fighter's Gear on the SHANTAE tab | Needs the extracted inventory screen: not shown (the plain layout: hearts, gems, timer, items, stones, talismans, gear names, squids). |
 | Item icons | Work (0.5): built from the ROM picked with PICK ROM, like the map and bestiary. Before 0.5 (0.3-0.4): copied from the in-game inventory once open. The inventory loads its tilesets through the same `$0803` routine (bank 0 `7A:6515`, bank 1 `7A:7113`) and the game's WRAM 1 copy of the BG map holds its attributes, so ra.js stands both in; icons are only copied from a snapshot where both were (`Native.videoComplete()`). |
 | Save states with thumbnails (OPTIONS) | Slots 1-4 are RetroArch's own state slots. LOAD uses `LOAD_STATE_SLOT`. SAVE: RetroArch 1.22.2 has no `SAVE_STATE_SLOT` and can't report its current slot, so the app steps the slot down to -1 and up to the slot (`STATE_SLOT_MINUS`/`PLUS`, 50 ms apart: presses in the same frame count once), then `SAVE_STATE`. It takes about 1.3 s and leaves RetroArch's own slot on that number. No thumbnails, and the app can't see which slots hold a state, so LOAD is always offered. |
-| Pause menu | RETROARCH MENU opens RetroArch's menu (`MENU_TOGGLE`). |
+| Pause menu | RETROARCH MENU opens RetroArch's menu (`MENU_TOGGLE`). Since 0.21 the page dims to 40% while RetroArch says PAUSED (`GET_STATUS`), as Dual's does under its pause menu. |
+| Shop card, quiet screen, app tours | Work (0.21). The quiet screen needs the game read: before that, the setup screen (with its own tour). |
 | FF button | Works (`FAST_FORWARD`: the game's frame counter went from 60 to ~1250 a second and back), but RetroArch only has a toggle and won't report it (`GET_CONFIG_PARAM fast_forward` is unsupported): if fast-forward is switched in RetroArch itself, the button shows the opposite until tapped again. Speed is RetroArch's fast-forward ratio (unlimited by default), not Dual's 3x. |
 | Dance list pops up on Select | Works from the game's button byte, polled ~10 times a second: a very quick Select tap (under ~100 ms) can be missed. |
 | GBA mode (Tinkerbat in the dance list) | Read from the game (`$FFFE`), so it follows RetroArch's core option. |

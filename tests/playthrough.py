@@ -97,6 +97,7 @@ STATUS = dict(linked=True, state='PLAYING', system='game_boy', game='Shantae (US
 ROMINFO = dict(name='Shantae (USA).gbc', crc='e994b59b', ok=True)
 def mock_js(first_blocks):
     return """
+try { localStorage.setItem('sd.tour', '1'); localStorage.setItem('sd.setupTour', '1'); } catch (e) {}   // Link 0.21: both tours seen
 var ROMALL = '%s', romBin = atob(ROMALL), BLK = %s;
 window.__setRA = function (b) { BLK = b; };
 window.__sent = [];
@@ -312,12 +313,15 @@ def main():
         # ------------------------------------------------------------ 2. new game through the opening
         lines = ['run 8 T'] + hold('', 192, 64) + ['run 8 A'] + hold('', 142, 71) + ['run 8 A'] + hold('', 142, 71) + ['run 8 A'] + hold('', 142, 71)
         dumps = G.seg('newgame_menus', lines)
-        fs = None
+        fs = None; fq = None
         for p in dumps:
             page.feed(p, 110); dd = Dump(p)
             if fs is None and dd.state == 0 and not dd.maxh:          # $C39D 0 = title / file select; no game loaded yet
-                fs = page.strings(); keep(page, 'file select'); page.shot('file_select')
-        note('File select', 'waiting screen before a game is loaded ($C39D 0, no hearts)', bool(fs) and 'WAITING FOR THE GAME' in fs, ' | '.join((fs or [])[:8]))
+                fs = page.strings(); fq = page.ev('_linkQuiet()'); keep(page, 'file select'); page.shot('file_select')
+        # Link 0.21: the quiet screen there (Dual 0.65's: the logo, FF the only tap); Link 0.14-0.20 showed WAITING FOR THE GAME
+        note('File select', 'the quiet screen before a game is loaded ($C39D 0, no hearts): FF the only tap, no tabs',
+             bool(fq) and fq['on'] and len(fq['taps']) == 1 and not any(s in ''.join(fs) for s in ('WAITING', 'HEART', 'COMPLETION', 'PROGRESS')),
+             'quiet %s, taps %s, strings %s' % (fq and fq['on'], fq and fq['taps'], ' | '.join((fs or [])[:8])))
         dumps = G.seg('opening', presses('B', 72))
         first_play = None
         for p in dumps:
@@ -585,8 +589,8 @@ def main():
         for p in dumps: page.feed(p, 130)
         note('After THE END', 'Start: the card goes away (state $%02X)' % Dump(dumps[-1]).state, not page.has('QUEST COMPLETE'), ' | '.join(page.strings()[:10]))
         page.shot('after_the_end')
-        # the run just signed, in PROGRESS > STATS > SIGNED RUNS (0.47 / Link 0.14). The title shows the waiting screen,
-        # so first back into a game (a later session: the run's last full save block, in play)
+        # the run just signed, in PROGRESS > STATS > SIGNED RUNS (0.47 / Link 0.14). The title shows the quiet screen (Link
+        # 0.21; the waiting screen before), so first back into a game (a later session: the run's last full save block, in play)
         later = sorted(glob.glob(os.path.join(A.work, '*_twinkle_stone_everything', 'd*.bin')))
         if later: page.feed(later[-1], 1500)
         page.tab('PROGRESS'); page.sub('STATS'); page.pg.wait_for_timeout(200)

@@ -1,7 +1,11 @@
-/* Shantae Dual 0.61: the JNI for RetroAchievements (ra.c), package com.jack.shantaedual, class Native. Secret of Mana
- * Dual 0.34's (Portrait of Ruin Dual 0.29's) rajni.c. Apart from gbjni.c so a test can build it with ra.c and rcheevos
- * for the PC's JVM. gbjni.c calls sd_ra_frame after each frame, sets sd_ra_live round each game and keeps progress
- * beside the states. Only in the gambatte build (the recomp alpha's library has none: Java checks). */
+/* Shantae Dual: RetroAchievements' JNI, Native.ra* (package com.jack.shantaedual), over ra.h. New for 0.63 with ra.c
+ * (the user: "Rewrite glue"; ra.h says why); Native.java and Ra.java are unchanged. A file of its own so the PC test
+ * (tests/cheevos/jvm) can build it with ra.c and rcheevos for the PC's JVM. Only in the gambatte build: the recomp
+ * alpha's library has none of it (Java checks).
+ *
+ * Nothing here calls back into Java. The app's network thread takes each request (raNext), sends it over HTTPS and
+ * hands back the answer (raReply); the UI takes the events (raPoll). Text crosses as UTF-8 bytes, so any character in
+ * RA's titles and names gets through. */
 #include <jni.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,137 +13,181 @@
 
 #include "ra.h"
 
-#define J(name) Java_com_jack_shantaedual_Native_##name
-#define EXPORT __attribute__((visibility("default")))
+#define NATIVE(name) Java_com_jack_shantaedual_Native_##name
+#define VISIBLE __attribute__((visibility("default")))
 
-/* ---- RetroAchievements, softcore only (ra.c). Nothing here calls Java: the app's network thread takes each request
- * (raNext), does it over HTTPS and answers it (raReply); the UI polls the events (raPoll). Text from rcheevos (titles,
- * names) comes back as UTF-8 bytes, so any character survives. ---- */
-
-static jbyteArray bytes_of(JNIEnv *env, const char *s, size_t n)
+/* n bytes from s as a new byte[] */
+static jbyteArray to_java(JNIEnv *env, const char *s, size_t n)
 {
-    jbyteArray b = (*env)->NewByteArray(env, (jsize)n);
-    if (b && n) (*env)->SetByteArrayRegion(env, b, 0, (jsize)n, (const jbyte *)s);
-    return b;
-}
-
-/* A Java byte[] (UTF-8) as a C string in buf; "" if it doesn't fit. */
-static void cstr_of(JNIEnv *env, jbyteArray a, char *buf, size_t size)
-{
-    buf[0] = 0;
-    if (!a) return;
-    jsize n = (*env)->GetArrayLength(env, a);
-    if (n <= 0 || (size_t)n >= size) return;
-    (*env)->GetByteArrayRegion(env, a, 0, n, (jbyte *)buf);
-    buf[n] = 0;
-}
-
-EXPORT jboolean JNICALL J(raInit)(JNIEnv *env, jclass c)
-{
-    (void)env; (void)c;
-    return sd_ra_init() ? JNI_TRUE : JNI_FALSE;
-}
-
-/* The password (token = false) only passes through: rc_client sends it once and keeps the token it gets. */
-EXPORT void JNICALL J(raLogin)(JNIEnv *env, jclass c, jbyteArray user, jbyteArray secret, jboolean token)
-{
-    (void)c;
-    char u[256], s[512];
-    cstr_of(env, user, u, sizeof u);
-    cstr_of(env, secret, s, sizeof s);
-    if (u[0] && s[0]) sd_ra_login(u, s, token ? 1 : 0);
-    memset(s, 0, sizeof s);
-}
-
-EXPORT void JNICALL J(raLogout)(JNIEnv *env, jclass c) { (void)env; (void)c; sd_ra_logout(); }
-EXPORT void JNICALL J(raUnload)(JNIEnv *env, jclass c) { (void)env; (void)c; sd_ra_unload_game(); }
-EXPORT void JNICALL J(raReset)(JNIEnv *env, jclass c) { (void)env; (void)c; sd_ra_reset(); }
-EXPORT void JNICALL J(raIdle)(JNIEnv *env, jclass c) { (void)env; (void)c; sd_ra_idle(); }
-
-/* Hashes the ROM (the whole file, an MD5), then asks for its set: call it off the UI thread. */
-EXPORT void JNICALL J(raLoad)(JNIEnv *env, jclass c, jstring rom)
-{
-    (void)c;
-    const char *p = (*env)->GetStringUTFChars(env, rom, NULL);
-    if (!p) return;
-    sd_ra_load_game(p);
-    (*env)->ReleaseStringUTFChars(env, rom, p);
-}
-
-/* The next request to send, waiting up to waitMs: { id, url, post or null, content type or null }, or null. */
-EXPORT jobjectArray JNICALL J(raNext)(JNIEnv *env, jclass c, jint wait_ms)
-{
-    (void)c;
-    sd_ra_request_t r;
-    if (!sd_ra_next_request(&r, wait_ms)) return NULL;
-    jclass sc = (*env)->FindClass(env, "java/lang/String");
-    jobjectArray a = sc ? (*env)->NewObjectArray(env, 4, sc, NULL) : NULL;
-    if (!a) { sd_ra_reply(r.id, -2, NULL, 0); return NULL; }   /* rc_client tries it again */
-    char id[16];
-    snprintf(id, sizeof id, "%u", r.id);
-    const char *v[4] = { id, r.url, r.post, r.content_type };
-    for (int i = 0; i < 4; i++)
-        if (v[i]) (*env)->SetObjectArrayElement(env, a, i, (*env)->NewStringUTF(env, v[i]));
+    jbyteArray a = (*env)->NewByteArray(env, (jsize)n);
+    if (a && n) (*env)->SetByteArrayRegion(env, a, 0, (jsize)n, (const jbyte *)s);
     return a;
 }
 
-/* status: the HTTP status, or -2 when nothing came back (rc_client retries what it should). */
-EXPORT void JNICALL J(raReply)(JNIEnv *env, jclass c, jint id, jint status, jbyteArray body)
+/* Zeroes n bytes through a volatile pointer, so the compiler can't drop it as a store nobody reads before free. */
+static void wipe(char *p, size_t n)
 {
-    (void)c;
+    volatile char *v = p;
+    while (n--) *v++ = 0;
+}
+
+/* a malloc'd string's bytes as a byte[] ("" for NULL), the string freed (and wiped first if it held a secret) */
+static jbyteArray to_java_and_free(JNIEnv *env, char *s, int secret)
+{
+    size_t n = s ? strlen(s) : 0;
+    jbyteArray a = to_java(env, s ? s : "", n);
+    if (s && secret) wipe(s, n);
+    free(s);
+    return a;
+}
+
+/* A byte[] (UTF-8) as a malloc'd C string, *size bytes held; NULL when it's null, empty, starts with a 0 byte or is
+ * longer than max. */
+static char *from_java(JNIEnv *env, jbyteArray a, jsize max, size_t *size)
+{
+    jsize n;
+    char *s;
+    *size = 0;
+    if (!a) return NULL;
+    n = (*env)->GetArrayLength(env, a);
+    if (n <= 0 || n > max || !(s = (char *)malloc((size_t)n + 1))) return NULL;
+    (*env)->GetByteArrayRegion(env, a, 0, n, (jbyte *)s);
+    s[n] = '\0';
+    *size = (size_t)n + 1;
+    if (!s[0]) {
+        wipe(s, *size);
+        free(s);
+        *size = 0;
+        return NULL;
+    }
+    return s;
+}
+
+VISIBLE JNIEXPORT jboolean JNICALL NATIVE(raInit)(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    return sd_ra_init() ? JNI_TRUE : JNI_FALSE;
+}
+
+/* With token false the secret is the password the player typed: it only passes through to rc_client, which sends it
+ * once and keeps the token RetroAchievements gives back. Its bytes are wiped here once used. */
+VISIBLE JNIEXPORT void JNICALL NATIVE(raLogin)(JNIEnv *env, jclass cls, jbyteArray user, jbyteArray secret,
+                                               jboolean token)
+{
+    size_t un, sn;
+    char *u = from_java(env, user, 255, &un), *s = from_java(env, secret, 511, &sn);
+    (void)cls;
+    if (u && s) sd_ra_login(u, s, token ? 1 : 0);
+    if (s) wipe(s, sn);
+    free(s);
+    free(u);
+}
+
+VISIBLE JNIEXPORT void JNICALL NATIVE(raLogout)(JNIEnv *env, jclass cls) { (void)env; (void)cls; sd_ra_logout(); }
+VISIBLE JNIEXPORT void JNICALL NATIVE(raUnload)(JNIEnv *env, jclass cls) { (void)env; (void)cls; sd_ra_unload_game(); }
+VISIBLE JNIEXPORT void JNICALL NATIVE(raReset)(JNIEnv *env, jclass cls) { (void)env; (void)cls; sd_ra_reset(); }
+VISIBLE JNIEXPORT void JNICALL NATIVE(raIdle)(JNIEnv *env, jclass cls) { (void)env; (void)cls; sd_ra_idle(); }
+
+/* Hashes the ROM (the whole file) and asks for its set: not on the UI thread. */
+VISIBLE JNIEXPORT void JNICALL NATIVE(raLoad)(JNIEnv *env, jclass cls, jstring rom)
+{
+    const char *path;
+    (void)cls;
+    if (!rom || !(path = (*env)->GetStringUTFChars(env, rom, NULL))) return;
+    sd_ra_load_game(path);
+    (*env)->ReleaseStringUTFChars(env, rom, path);
+}
+
+/* The next request to send, waiting up to waitMs for one: { id, url, post data or null, content type or null }, or
+ * null. A request that can't be handed over is answered as "nothing came back", so rc_client tries it again. */
+VISIBLE JNIEXPORT jobjectArray JNICALL NATIVE(raNext)(JNIEnv *env, jclass cls, jint wait_ms)
+{
+    sd_ra_request_t r;
+    jclass string_class;
+    jobjectArray out;
+    char id[16];
+    const char *field[4];
+    (void)cls;
+    if (!sd_ra_next_request(&r, wait_ms)) return NULL;
+    string_class = (*env)->FindClass(env, "java/lang/String");
+    out = string_class ? (*env)->NewObjectArray(env, 4, string_class, NULL) : NULL;
+    if (!out) {
+        sd_ra_reply(r.id, SD_RA_NO_ANSWER, NULL, 0);
+        return NULL;
+    }
+    snprintf(id, sizeof id, "%u", r.id);
+    field[0] = id;
+    field[1] = r.url;
+    field[2] = r.post;
+    field[3] = r.content_type;
+    for (int i = 0; i < 4; i++) {
+        jstring s;
+        if (!field[i]) continue;
+        if (!(s = (*env)->NewStringUTF(env, field[i]))) {
+            sd_ra_reply(r.id, SD_RA_NO_ANSWER, NULL, 0);
+            return NULL;
+        }
+        (*env)->SetObjectArrayElement(env, out, i, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    return out;
+}
+
+/* The answer to request id: its HTTP status and body, or SD_RA_NO_ANSWER when nothing came back. */
+VISIBLE JNIEXPORT void JNICALL NATIVE(raReply)(JNIEnv *env, jclass cls, jint id, jint status, jbyteArray body)
+{
     jsize n = body ? (*env)->GetArrayLength(env, body) : 0;
     char *b = NULL;
-    if (n > 0 && (b = (char *)malloc((size_t)n + 1)) != NULL) {
+    (void)cls;
+    if (n > 0) {
+        if (!(b = (char *)malloc((size_t)n + 1))) {   /* no room for it: as if nothing came, so it's asked again */
+            sd_ra_reply((unsigned)id, SD_RA_NO_ANSWER, NULL, 0);
+            return;
+        }
         (*env)->GetByteArrayRegion(env, body, 0, n, (jbyte *)b);
-        b[n] = 0;
+        b[n] = '\0';
     }
-    sd_ra_reply((unsigned)id, b || n == 0 ? status : -2, b, b ? (size_t)n : 0);
+    sd_ra_reply((unsigned)id, status, b, b ? (size_t)n : 0);
     free(b);
 }
 
-/* The next event, "type\x1fid\x1fpoints\x1ftitle\x1fdescription\x1fframe\x1fbadge" in UTF-8, or null. */
-EXPORT jbyteArray JNICALL J(raPoll)(JNIEnv *env, jclass c)
+/* The next event's line (ra.h sd_ra_take_event) in UTF-8, or null when none waits. */
+VISIBLE JNIEXPORT jbyteArray JNICALL NATIVE(raPoll)(JNIEnv *env, jclass cls)
 {
-    (void)c;
-    char e[600];
-    if (!sd_ra_poll_event(e, sizeof e)) return NULL;
-    return bytes_of(env, e, strlen(e));
+    char *e = sd_ra_take_event();
+    (void)cls;
+    return e ? to_java_and_free(env, e, 0) : NULL;
 }
 
-/* "user\x1ftoken\x1fsoftcore points", empty if not logged in. */
-EXPORT jbyteArray JNICALL J(raUser)(JNIEnv *env, jclass c)
+/* "user\x1ftoken\x1fsoftcore points", empty when no one's logged in. */
+VISIBLE JNIEXPORT jbyteArray JNICALL NATIVE(raUser)(JNIEnv *env, jclass cls)
 {
-    (void)c;
-    char u[512];
-    size_t n = sd_ra_user(u, sizeof u);
-    jbyteArray b = bytes_of(env, u, n);
-    memset(u, 0, sizeof u);
-    return b;
+    (void)cls;
+    return to_java_and_free(env, sd_ra_user_text(), 1);
 }
 
-/* "game id\x1ftitle\x1funlocked\x1ftotal\x1fhash", empty if no set is loaded. */
-EXPORT jbyteArray JNICALL J(raGame)(JNIEnv *env, jclass c)
+/* "game id\x1ftitle\x1funlocked\x1ftotal\x1fhash", empty with no set. */
+VISIBLE JNIEXPORT jbyteArray JNICALL NATIVE(raGame)(JNIEnv *env, jclass cls)
 {
-    (void)c;
-    char g[600];
-    return bytes_of(env, g, sd_ra_game(g, sizeof g));
+    (void)cls;
+    return to_java_and_free(env, sd_ra_game_text(), 0);
 }
 
-/* The ACHIEVEMENTS page: the set's list (ra.h sd_ra_list) in UTF-8, empty if no set is loaded. */
-EXPORT jbyteArray JNICALL J(raList)(JNIEnv *env, jclass c)
+/* The ACHIEVEMENTS page's list (ra.h sd_ra_list_text), empty with no set. */
+VISIBLE JNIEXPORT jbyteArray JNICALL NATIVE(raList)(JNIEnv *env, jclass cls)
 {
-    (void)c;
     size_t n = 0;
-    char *s = sd_ra_list(&n);
-    jbyteArray b = bytes_of(env, s ? s : "", s ? n : 0);
+    char *s = sd_ra_list_text(&n);
+    jbyteArray a = to_java(env, s ? s : "", s ? n : 0);
+    (void)cls;
     free(s);
-    return b;
+    return a;
 }
 
-EXPORT jstring JNICALL J(raUserAgent)(JNIEnv *env, jclass c)
+VISIBLE JNIEXPORT jstring JNICALL NATIVE(raUserAgent)(JNIEnv *env, jclass cls)
 {
-    (void)c;
     char ua[64];
+    (void)cls;
     sd_ra_user_agent_clause(ua, sizeof ua);
     return (*env)->NewStringUTF(env, ua);
 }

@@ -443,6 +443,15 @@
     return true;
   };
 
+  /** Dual 0.65, the quiet screen: is Shantae's room a town street now (state 5 is walking there, talk anywhere else)?
+   *  Read fresh, as update() decides it, not from the last map drawn. */
+  M.onStreet = function (N) {
+    var V = N && N.mem ? readVars(N) : null;
+    if (!V || !V.tb) return false;
+    var W = root.ShantaeWorld, rm = W ? W.room(V.tb, V.th, V.x, V.y) : null;
+    return !!(rm && rm.kind === 'town');
+  };
+
   M.update = function (N, playing) {
     blink++;
     if (!N || !N.mem || !N.rom || !N.video) { status = 'NO MAP DATA'; return; }

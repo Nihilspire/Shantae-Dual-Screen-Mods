@@ -69,9 +69,15 @@ final class DualLayout extends ViewGroup {
         panelW = 0;
         if (act.singleScreen()) {
             hinge = null; split = 0; side = false; hingeSource = "";
-            panelW = PanelGeom.width(W, H);
             gRect = new Rect(0, 0, W, H);
-            kRect = new Rect(W - panelW, 0, W, H);
+            if (act.panelCompact) {               // 0.65: the signed end card, small, beside the arrow
+                panelW = PanelGeom.compactW(W, H);
+                int ch = PanelGeom.compactH(W, H);
+                kRect = new Rect(W - panelW, (H - ch) / 2, W, (H - ch) / 2 + ch);
+            } else {
+                panelW = PanelGeom.width(W, H);
+                kRect = new Rect(W - panelW, 0, W, H);
+            }
             linkMode = 1;
             how = "panel";
             return;

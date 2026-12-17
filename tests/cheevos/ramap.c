@@ -1,8 +1,9 @@
-/* tests/cheevos/ramap.c (0.61): RetroAchievements' GBC addresses (native/ra.c's byte_at) against the real core (gbcore.c
+/* tests/cheevos/ramap.c (0.61): RetroAchievements' GBC addresses (native/ra.c's map_byte) against the real core (gbcore.c
  * over the patched gambatte), with the ROM and driver states from the work folder. ra.c is included whole so its memory
  * reader can be called; rc_client itself is not started (tests/cheevos/jvm runs it over the network code). After Wario
  * Land 2 Dual 0.14's tests/ra/ramap.c, for this map: the fixed banks RetroArch's gambatte core gives RA (libretro.cpp's
- * memory descriptors), not the CPU's paged ones. Checks, per state:
+ * memory descriptors), not the CPU's paged ones. 0.63: the same checks on the rewritten ra.c (map_byte, read_bytes,
+ * sd.in_frame, sd.sram_size). Checks, per state:
  *  - $0000-$7FFF: the ROM file's banks 0 and 1 (gb_rom; $0000-$3FFF is also the CPU's view), whatever bank the game has
  *    paged in at $4000;
  *  - $8000-$9FFF: VRAM bank 0 (gb_vram), whatever VBK says;
@@ -11,7 +12,7 @@
  *    SVBK is 0 or 1); $E000-$FDFF their echo;
  *  - $FE00-$FE9F (OAM) and $FF00-$FFFF (I/O, HRAM, IE): the CPU's view; $FEA0-$FEFF: none;
  *  - 0x10000-0x15FFF: WRAM banks 2-7 (the objects' bank 3 at 0x11000: the CPU's $D000 when SVBK is 3); 0x16000 on: none
- *    (no more battery RAM banks); read_memory stops at the first address with nothing behind it;
+ *    (no more battery RAM banks); read_bytes stops at the first address with nothing behind it;
  *  - outside a frame everything there answers 0 (rc_client checks addresses as the set loads, on another thread).
  * Built and run by tests/cheevos/ramap.sh. */
 #include "../../native/ra.c"
@@ -62,57 +63,57 @@ int main(int argc, char **argv)
         check(sr && n == 0x2000, "gb_sram is 8 KB", st);
         check(rom && rn >= 0x8000, "gb_rom has banks 0 and 1", st);
         if (!sr || n != 0x2000 || !rom || rn < 0x8000) continue;
-        sram_n = n;
+        sd.sram_size = n;
 
-        in_frame = 0;
+        sd.in_frame = 0;
         int zero = 1;
-        for (uint32_t a = 0; a < 0x16000; a += 0x101) if (a < 0xFEA0 || a >= 0xFF00) zero &= byte_at(a) == 0;
-        check(zero && byte_at(0xFEA0) == -1 && byte_at(0x16000) == -1, "outside a frame: zeros; $FEA0 and 0x16000: none", st);
+        for (uint32_t a = 0; a < 0x16000; a += 0x101) if (a < 0xFEA0 || a >= 0xFF00) zero &= map_byte(a) == 0;
+        check(zero && map_byte(0xFEA0) == -1 && map_byte(0x16000) == -1, "outside a frame: zeros; $FEA0 and 0x16000: none", st);
 
-        in_frame = 1;
+        sd.in_frame = 1;
         int r0 = 1, r1 = 1, cpu0 = 1, paged = 1;
         for (uint32_t a = 0; a < 0x8000; a++) {
-            if (a < 0x4000) { r0 &= byte_at(a) == rom[a]; cpu0 &= byte_at(a) == gb_peek(a); }
-            else { r1 &= byte_at(a) == rom[a]; paged &= gb_peek(a) == rom[a]; }
+            if (a < 0x4000) { r0 &= map_byte(a) == rom[a]; cpu0 &= map_byte(a) == gb_peek(a); }
+            else { r1 &= map_byte(a) == rom[a]; paged &= gb_peek(a) == rom[a]; }
         }
         char what[160];
         snprintf(what, sizeof what, "$0000-$7FFF: the ROM's banks 0 and 1 (the CPU has %s at $4000)", paged ? "bank 1" : "another bank");
         check(r0 && r1 && cpu0, what, st);
         if (!paged) banked++;
         int vb = 1, vbk = gb_peek(0xFF4F) & 1;
-        for (uint32_t a = 0x8000; a < 0xA000; a++) vb &= byte_at(a) == gb_vram(0, a - 0x8000);
+        for (uint32_t a = 0x8000; a < 0xA000; a++) vb &= map_byte(a) == gb_vram(0, a - 0x8000);
         snprintf(what, sizeof what, "$8000-$9FFF: VRAM bank 0 (VBK %d)", vbk);
         check(vb, what, st);
         int bat = 1;
-        for (uint32_t a = 0xA000; a < 0xC000; a++) bat &= byte_at(a) == sr[a - 0xA000];
+        for (uint32_t a = 0xA000; a < 0xC000; a++) bat &= map_byte(a) == sr[a - 0xA000];
         check(bat, "$A000-$BFFF: the battery RAM", st);
         int svbk = gb_peek(0xFF70) & 7, w0 = 1, w1 = 1, wcpu = 1, echo = 1;
         seen_svbk[svbk]++;
         for (uint32_t i = 0; i < 0x1000; i++) {
-            w0 &= byte_at(0xC000 + i) == gb_wram(0, i) && byte_at(0xC000 + i) == gb_peek(0xC000 + i);
-            w1 &= byte_at(0xD000 + i) == gb_wram(1, i);
-            if (svbk <= 1) wcpu &= byte_at(0xD000 + i) == gb_peek(0xD000 + i);
+            w0 &= map_byte(0xC000 + i) == gb_wram(0, i) && map_byte(0xC000 + i) == gb_peek(0xC000 + i);
+            w1 &= map_byte(0xD000 + i) == gb_wram(1, i);
+            if (svbk <= 1) wcpu &= map_byte(0xD000 + i) == gb_peek(0xD000 + i);
         }
-        for (uint32_t a = 0xE000; a < 0xFE00; a++) echo &= byte_at(a) == byte_at(a - 0x2000);
+        for (uint32_t a = 0xE000; a < 0xFE00; a++) echo &= map_byte(a) == map_byte(a - 0x2000);
         snprintf(what, sizeof what, "$C000: WRAM bank 0, $D000: WRAM bank 1 (SVBK %d%s), $E000-$FDFF their echo", svbk,
                  svbk <= 1 ? ": the CPU's view too" : "");
         check(w0 && w1 && wcpu && echo, what, st);
         int hi = 1;
-        for (uint32_t a = 0xFE00; a < 0x10000; a++) hi &= (a >= 0xFEA0 && a < 0xFF00) ? byte_at(a) == -1 : byte_at(a) == gb_peek(a);
+        for (uint32_t a = 0xFE00; a < 0x10000; a++) hi &= (a >= 0xFEA0 && a < 0xFF00) ? map_byte(a) == -1 : map_byte(a) == gb_peek(a);
         check(hi, "$FE00-$FE9F, $FF00-$FFFF: the CPU's view; $FEA0-$FEFF: none", st);
         int banks = 1, obj = 1;
-        for (uint32_t a = 0x10000; a < 0x16000; a++) banks &= byte_at(a) == gb_wram(2 + (a - 0x10000) / 0x1000, a & 0xFFF);
-        if (svbk == 3) for (uint32_t i = 0; i < 0x1000; i++) obj &= byte_at(0x11000 + i) == gb_peek(0xD000 + i);
+        for (uint32_t a = 0x10000; a < 0x16000; a++) banks &= map_byte(a) == gb_wram(2 + (a - 0x10000) / 0x1000, a & 0xFFF);
+        if (svbk == 3) for (uint32_t i = 0; i < 0x1000; i++) obj &= map_byte(0x11000 + i) == gb_peek(0xD000 + i);
         snprintf(what, sizeof what, "0x10000-0x15FFF: WRAM banks 2-7%s", svbk == 3 ? " (0x11000 is the CPU's $D000 with SVBK 3)" : "");
         check(banks && obj, what, st);
         uint8_t buf[8];
-        uint32_t got = read_memory(0x15FFC, buf, 8, NULL), got2 = read_memory(0xFE9E, buf, 4, NULL);
-        check(got == 4 && got2 == 2 && byte_at(0x16000) == -1, "read_memory stops at 0x16000 and $FEA0", st);
+        uint32_t got = read_bytes(0x15FFC, buf, 8, NULL), got2 = read_bytes(0xFE9E, buf, 4, NULL);
+        check(got == 4 && got2 == 2 && map_byte(0x16000) == -1, "read_bytes stops at 0x16000 and $FEA0", st);
         /* the addresses the mock set uses, as RA reads them in play */
         snprintf(what, sizeof what, "state $C39D=%02X map $CBFD=%02X X $CB43=%02X gems $CA7D=%d node 0x11000=%02X",
-                 byte_at(0xC39D), byte_at(0xCBFD), byte_at(0xCB43), byte_at(0xCA7D) | byte_at(0xCA7E) << 8, byte_at(0x11000));
+                 map_byte(0xC39D), map_byte(0xCBFD), map_byte(0xCB43), map_byte(0xCA7D) | map_byte(0xCA7E) << 8, map_byte(0x11000));
         check(1, what, st);
-        in_frame = 0;
+        sd.in_frame = 0;
     }
     printf("SVBK at the frames' ends:");
     for (int i = 0; i < 8; i++) if (seen_svbk[i]) printf(" %d (%d states)", i, seen_svbk[i]);
