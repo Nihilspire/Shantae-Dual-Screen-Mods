@@ -31,7 +31,7 @@ import java.util.zip.CRC32;
 final class CrashCollect {
     /** The settings worth knowing about a crash. Never the RetroAchievements name or token. */
     static final String[] SETTINGS = { "layout", "split", "swap", "gap", "side", "useExternal", "aspect", "bezels", "wideView",
-            "integer", "stats", "touch", "padOpacity", "color", "allSprites", "linkButtons", "skipLauncher", "audio", "music",
+            "integer", "screen", "stats", "touch", "padOpacity", "color", "allSprites", "linkButtons", "skipLauncher", "audio", "music",
             "musicSrc", "overclock", "gbaMode", "rewind", "raOn", "devUnlock", "codeHearts", "codeGems", "view3d", "cam3d", "viewRows" };
 
     static CrashReport.Report run(Activity a, SharedPreferences prefs, File romFile) {
@@ -69,10 +69,11 @@ final class CrashCollect {
 
     private static void exitInfo(Activity a, SharedPreferences prefs, CrashReport.Inputs in) throws Exception {
         ActivityManager am = (ActivityManager) a.getSystemService(Context.ACTIVITY_SERVICE);
-        java.util.List<ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(a.getPackageName(), 0, 5);
+        java.util.List<ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(a.getPackageName(), 0, 16);
         int me = android.os.Process.myPid();
         ApplicationExitInfo x = null;
-        for (ApplicationExitInfo e : l) if (e.getPid() != me) { x = e; break; }       // newest first
+        for (ApplicationExitInfo e : l)        // newest first; not the WebView helper's record, which comes just after the app's
+            if (CrashReport.ownExit(e.getProcessName(), e.getPid(), a.getPackageName(), me)) { x = e; break; }
         if (x == null) return;
         long seen = prefs.getLong("crashExitSeen", 0);
         if (x.getTimestamp() <= seen || in.now - x.getTimestamp() > 7L * 24 * 3600 * 1000) return;

@@ -251,7 +251,7 @@ check('exit: back in play at the end ($C39D 2, the shopkeeper idle at 1F:4745)',
 print('-- the list\'s node rule over the stored driver dumps (not the shops\')')
 nd, hits = 0, []
 for path in glob.glob(WORK + '/**/*.bin', recursive=True):
-    if re.search(r'/shop(_t)?/', path): continue
+    if re.search(r'/shop(_t|3ds)?/', path): continue      # shop3ds: the 3DS shop test's own lists (native/ctr/test/shop3ds.py)
     try:
         if os.path.getsize(path) < 0x1C080: continue
         with open(path, 'rb') as f: f.seek(0x13000); t = f.read(32 * 0x7E)
@@ -276,6 +276,7 @@ Native.overlay = function () { return !!window.__overlay; };
 Native.panelOn = function () { return %s; };
 Native.panel = function (o) { window.__calls.push('panel(' + o + ')'); };
 Native.panelCompact = function (on) { window.__calls.push('panelCompact(' + on + ')'); };
+Native.panelFull = function (on) { window.__calls.push('panelFull(' + on + ')'); };
 Native.buttons = function () { return %d; };
 try { localStorage.setItem('sd.tab', JSON.stringify('status')); localStorage.removeItem('sd.hall'); } catch (e) {}
 """

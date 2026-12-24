@@ -184,6 +184,9 @@ void gbx_hook(unsigned pc, unsigned bank, unsigned bc, unsigned de, unsigned hl,
     break;
   }
 }
+#ifdef SD_GFX
+static void gfx_moved(void);
+#endif
 static void hook_set(int on) {
   static const uint16_t at[] = {0x0A57, 0x0A5C, 0x725A, 0x72F0, 0x726A, 0x7300, 0x667C, 0x5E0B, 0x1DC6, 0x4F16, 0x1AEB};
   memset(gbx_hookbits, 0, sizeof gbx_hookbits);
@@ -198,6 +201,10 @@ void gb_wide_reset(void) {
   pending[0].count = pending[1].count = visible.count = 0;
   bg_pending.count = bg_visible.count = 0;
   memset(loads, 0, sizeof loads);
+#ifdef SD_GFX
+  rom = gb_rom(&romn);               /* the hooks read it, and with WIDE VIEW off nothing else sets it */
+  gfx_moved();
+#endif
 }
 
 /* ---- the room ---- */
@@ -449,7 +456,11 @@ static uint8_t mirror[256];
 static void init_mirror(void) {
   for (int b = 0; b < 256; b++) for (int i = 0; i < 8; i++) mirror[b] |= ((b >> i) & 1) << (7 - i);
 }
+#ifdef SD_GFX
+typedef struct { const uint8_t *data; unsigned attr, tile; } Cell;       /* tile: for GRAPHICS (gfxmap.inc) */
+#else
 typedef struct { const uint8_t *data; unsigned attr; } Cell;
+#endif
 typedef struct { const Cell *cells; int cols, gx0, gy0, x0, x1, y0, y1, wx0, wy0; } Grid;
 /* The level from view column x0 up to x1 on line y. */
 static void draw_span(uint16_t *row, const Grid *g, const uint16_t *colors, int y, int x0, int x1) {
@@ -499,6 +510,10 @@ static void spawnWindow(int side) {
 }
 
 static int shown_left, shown_top, shown_bg_out;
+#ifdef SD_GFX                            /* GRAPHICS' effects (0.68, gfxmap.inc): how the last wide picture was laid out */
+static Grid gfx_grid; static int gfx_x0, gfx_x1, gfx_y0, gfx_y1, gfx_drawn;
+#include "gfxmap.inc"
+#endif
 int gb_wide_bg_out(void) { return shown_bg_out; }   /* for the test: tiles of BG-drawn objects off the real screen */
 int gb_wide_left(void) { return shown_left; }
 int gb_wide_top(void) { return shown_top; }
@@ -517,7 +532,11 @@ void gb_view(int width, int height) {
     spawnWindow((width - 160) / 2);
   }
   if (!was && width > 160) gb_wide_reset();
+#ifdef SD_GFX
+  hook_set(width > 160 || gfx_on);
+#else
   hook_set(width > 160);
+#endif
   room_snap = 1;
 }
 
@@ -533,6 +552,9 @@ static int cannot_be_wide(const uint16_t *native, uint16_t *out) {
 
 /** Called with each new picture. Draws the frame into out and returns its width, or 0 for the real picture alone. */
 int gb_wide_frame(const uint16_t *native, uint16_t *out) {
+#ifdef SD_GFX
+  gfx_drawn = 0;
+#endif
   if (view_w <= 160) return last_wide = 0;
   rom = gb_rom(&romn);
   if (!rom) return 0;
@@ -637,6 +659,9 @@ int gb_wide_frame(const uint16_t *native, uint16_t *out) {
     }
     c->data = pattern && pattern + 16 <= romn ? rom + pattern : vram + tile_data(lcdc, tile, attr);
     c->attr = attr;
+#ifdef SD_GFX
+    c->tile = tile;
+#endif
   }
   for (int y = 0; y < height; y++) {
     uint16_t *row = out + y * width;
@@ -709,5 +734,8 @@ int gb_wide_frame(const uint16_t *native, uint16_t *out) {
   }
   for (int y = 0; y < strip; y++) memcpy(out + (world_height + y) * width + bar_left, bar + y * 160, 320);
   last_wide = 1;
+#ifdef SD_GFX
+  gfx_grid = g; gfx_x0 = room_left; gfx_x1 = room_right; gfx_y0 = room_top; gfx_y1 = room_bottom; gfx_drawn = 1;
+#endif
   return width;
 }

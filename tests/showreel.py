@@ -43,6 +43,7 @@ window.Native = { dual: function () { return true; }, running: function () { ret
   thumb: function (n) { return ''; }, saveSlot: function () { return true; }, loadSlot: function () { return true; },
   gbaMode: function () { return false; }, equip: function (i) { mem[0xCA84] = window.__eq = i; return true; }, overlay: function () { return false; },
   devUsed: function () { return false; }, input: function (s) { (window.__input = window.__input || []).push(s); },
+  panelFull: function () {}, saveCards: function (s) { window.__cards = s; }, signedCards: function () { return window.__cards || '[]'; },   // 0.67
   menu: function () {}, close: function () {} };
 """ % (base64.b64encode(rom).decode(), base64.b64encode(d0[:0x18000]).decode(), json.dumps(video(d0)),
        base64.b64encode(tiles[0x1000:0x1800]).decode())

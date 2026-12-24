@@ -73,6 +73,7 @@ Native.overlay = function () { return !!window.__overlay; };
 Native.panelOn = function () { return %s; };
 Native.panel = function (o) { window.__calls.push('panel(' + o + ')'); };
 Native.panelCompact = function (on) { window.__calls.push('panelCompact(' + on + ')'); };
+Native.panelFull = function (on) { window.__calls.push('panelFull(' + on + ')'); };
 Native.buttons = function () { return %d; };
 try { localStorage.setItem('sd.tab', JSON.stringify('status')); localStorage.removeItem('sd.hall'); } catch (e) {}
 """
@@ -187,13 +188,14 @@ with sync_playwright() as p:
     ctx.close()
     ctx, pg, errs = page(b, 693, 1080, 1, True, first='credits')
     pg.evaluate("window.__calls = []")
-    # sign and SAVE in the panel, then CLOSE on the whole card: the quiet screen for the rest of the credits
-    c = pg.evaluate('_linkCard()'); f = c['box']['field']
-    r = css(pg); k = r[2] / r[4]
-    pg.mouse.move(r[0] + (f[0] + f[2] * 0.2) * k, r[1] + (f[1] + f[3] * 0.5) * k); pg.mouse.down()
-    pg.mouse.move(r[0] + (f[0] + f[2] * 0.7) * k, r[1] + (f[1] + f[3] * 0.4) * k, steps=8); pg.mouse.up(); pg.wait_for_timeout(150)
-    sv = [x for x in pg.evaluate('_linkCard()')['box']['buttons'] if x[0] == 'SAVE'][0]; click(pg, sv[1] + sv[3] / 2, sv[2] + sv[4] / 2)
-    pg.evaluate('onPanelShut()'); pg.wait_for_timeout(400)
+    # sign and SAVE in the panel, the small box shut with it, the card brought back by the panel (0.67) and CLOSEd: the quiet
+    # screen for the rest of the credits
+    import signcard as SC
+    signed = SC.sign(pg, save=True); c = SC.card(pg)
+    check('credits: signed in the panel, the small box', signed and c['report']['saved'] and c['view'] == 'small' and calls(pg) == ['panelFull(true)', 'panelCompact(true)'], (c['view'], c['report'], calls(pg)))
+    pg.evaluate('onPanelShut(); onPanel(true)'); pg.wait_for_timeout(400)
+    check('credits: the panel opened again, the whole card', SC.card(pg)['view'] == 'card', SC.card(pg)['view'])
+    SC.press(pg, 'CLOSE'); pg.wait_for_timeout(400)
     quiet(pg, 'credits, the card closed')
     setdump(pg, 'play'); not_quiet(pg, 'the credits over')
     check('ending: no page errors', not errs, errs[:2])

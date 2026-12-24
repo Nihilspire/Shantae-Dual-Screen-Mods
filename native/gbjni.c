@@ -163,6 +163,19 @@ EXPORT void J(rewindInfo)(JNIEnv *e, jclass c, jintArray out) {
 }
 #endif
 
+#ifdef SD_GFX
+/* GRAPHICS' effects (0.68, gfxmap.inc): on or off, between frames; the packet of the picture runFrame last gave, copied into
+ * dst (0: none, or it doesn't fit). The recomp alpha has none: MainActivity.gfxAvailable() finds gfxSet missing there. */
+EXPORT void J(gfxSet)(JNIEnv *e, jclass c, jboolean on) { W("turning GRAPHICS' effects on or off"); gb_gfx_set(on); W("between frames"); }
+EXPORT jint J(gfxPack)(JNIEnv *e, jclass c, jobject dst) {
+  int n; const uint8_t *p = gb_gfx_pack(&n);
+  void *d = dst ? (*e)->GetDirectBufferAddress(e, dst) : NULL;
+  if (!p || !d || (*e)->GetDirectBufferCapacity(e, dst) < n) return 0;
+  memcpy(d, p, (size_t)n);
+  return n;
+}
+#endif
+
 /* ---- first-start asset extraction: files are written into dir as they arrive ---- */
 static volatile int extractPct = -1;
 static char extractDir[512];

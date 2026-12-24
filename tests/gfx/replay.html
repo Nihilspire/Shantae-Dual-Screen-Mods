@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><body style="margin:0;background:#000"><canvas id="c"></canvas><script>
+// Runs the GL calls GfxRun wrote again, in WebGL (GLES 2's own rules). feed(lines) returns the name of a picture taken, or null; grab() the pixels as PNG.
+let gl, cv = document.getElementById('c'), O = {}, T = {}, U = {}, errs = [];
+function init(w, h) { cv.width = w; cv.height = h; gl = cv.getContext('webgl', { antialias: false, preserveDrawingBuffer: true, alpha: false }); O = {}; errs = []; return !!gl; }
+const make = { createTexture: 1, createBuffer: 1, createFramebuffer: 1, createProgram: 1, createShader: 1 }, obj = { bindTexture: [1], bindBuffer: [1], bindFramebuffer: [1], attachShader: [0, 1], bindAttribLocation: [0], compileShader: [0],
+  linkProgram: [0], shaderSource: [0], useProgram: [0], framebufferTexture2D: [3], deleteTexture: [0], deleteFramebuffer: [0], getShaderParameter: [0], getProgramParameter: [0], uniform1i: [0], uniform1f: [0], uniform2f: [0], uniform3f: [0], uniform4f: [0], uniformMatrix4fv: [0] };
+function val(x) { if (!x || typeof x !== 'object') return x; if (x.f) return new Float32Array(x.f); if (x.h) return new Uint16Array(x.h); const s = atob(x.b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function call(l) {
+  const c = JSON.parse(l), n = c.shift();
+  if (n === 'SHOT') return c[0];
+  if (n === 'CONTEXT') { O = {}; return; }                       // a new context: nothing made before is there any more
+  if (make[n]) { O[c[0]] = gl[n](...c.slice(1)); return; }
+  if (n === 'getUniformLocation') { O[c[0]] = gl.getUniformLocation(O[c[1]], c[2]); if (!O[c[0]]) (U[c[2]] = 1); return; }
+  if (n === 'uniform4fv') { gl.uniform4fv(O[c[0]] || null, val(c[2])); return; }
+  if (n === 'uniformMatrix4fv') { gl.uniformMatrix4fv(O[c[0]] || null, c[2], val(c[3])); return; }
+  if (n === 'bufferData') { gl.bufferData(c[0], val(c[2]), c[3]); return; }
+  if ((n === 'texImage2D' && c[7] === 0x8363) || (n === 'texSubImage2D' && c[7] === 0x8363)) { const u = val(c[8]); gl[n](...c.slice(0, 8), new Uint16Array(u.buffer)); return; }
+  const a = c.map((x, i) => (obj[n] || []).includes(i) ? (x ? O[x] : null) : val(x)), r = gl[n](...a);
+  if (n === 'getShaderParameter' && !r) errs.push('shader: ' + gl.getShaderInfoLog(a[0]));
+  if (n === 'getProgramParameter' && !r) errs.push('link: ' + gl.getProgramInfoLog(a[0]));
+  if (n === 'checkFramebufferStatus' && r !== 0x8CD5) errs.push('framebuffer ' + r);
+}
+function feed(lines) { let shot = null; for (const l of lines) { const s = call(l); if (s) shot = s; } const e = gl.getError(); if (e) errs.push('gl ' + e); return shot; }
+function grab() { return cv.toDataURL('image/png').slice(22); }
+</script></body></html>

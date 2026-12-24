@@ -56,6 +56,12 @@ public final class Native {
     /** States held, history KB, a state's bytes, last take us, mean us, mean delta bytes, budget MB, on, last step, every. */
     public static native void rewindInfo(int[] out10);
 
+    // HD-2D EFFECTS (0.68, native/gfxmap.inc). Not in the recomp alpha's library: MainActivity.gfxAvailable() checks first.
+    /** What each pixel of the picture is, worked out with every picture or not. Between frames, on the emu thread. */
+    public static native void gfxSet(boolean on);
+    /** That of the last picture runFrame gave, into dst: its bytes, 0 for none. */
+    public static native int gfxPack(ByteBuffer dst);
+
     // Crash reports (0.65, native/crashlog.c, Dual Playbook 15): the native handler writes a native crash's lines to path.
     // Not in the recomp alpha's library (MainActivity catches the missing call).
     public static native void crashInstall(String path);

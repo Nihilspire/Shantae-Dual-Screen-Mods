@@ -60,6 +60,11 @@ int gb_wide_left(void);
 int gb_wide_top(void);
 int gb_wide_bg_out(void);
 void gb_wide_skip(int skip);                   /* 1: gb_run doesn't build the wide picture (a frame nobody will see). gambatte build only */
+/* GRAPHICS' effects (0.68, gfxmap.inc; built with SD_GFX: the gambatte Android library and the desktop driver). On: every new
+ * picture gets a packet that says what each of its pixels is. */
+void gb_gfx_set(int on);
+const uint8_t *gb_gfx_pack(int *n);            /* the newest picture's, n bytes, or NULL */
+void gb_gfx_check(const uint16_t *pic, int *out12);   /* the driver's only (SD_GFX_CHECK) */
 const uint16_t *gb_native(int *w);             /* the real picture alone, whatever gb_frame gives; gambatte build only */
 /* Which core: 0 gambatte, 1 the static recompilation (native/recomp). The recomp also takes gb_view's height. */
 int gb_backend(void);

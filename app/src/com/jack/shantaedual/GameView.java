@@ -45,6 +45,11 @@ final class GameView extends View {
     private boolean hudInGame;
     String hudArea = "", hudClock = "";
 
+    // SCREEN LOOK (0.70): LookView, under this view, draws the picture; this leaves its place open and draws the rest over it. Null while it's off
+    private volatile LookView look;
+    private volatile int lookW, lookH;      // the size of the picture LookView has, 0 for none
+    private int lookTick;
+
     GameView(Context c) {
         super(c);
         pix.setFilterBitmap(false);
@@ -52,14 +57,106 @@ final class GameView extends View {
         setBackgroundColor(0xFF000000);
     }
 
-    /** The emulation thread's new picture: px is w x h RGB565. */
-    void post(ByteBuffer px, int w, int h) {
-        synchronized (lock) { queue.put(px, w, h); }
-        postInvalidateOnAnimation();
+    /** The emulation thread's new picture: px is w x h RGB565; pack the core's packet for the HD-2D effects, packN bytes (0: none). */
+    void post(ByteBuffer px, int w, int h, ByteBuffer pack, int packN) {
+        LookView l = look;
+        if (l != null) {                    // only its size, and now and then a new drawing of what lies round it
+            l.show(px, w, h);
+            if (w != lookW || h != lookH || ++lookTick % 6 == 0) { lookW = w; lookH = h; postInvalidateOnAnimation(); }
+            return;
+        }
+        Gfx g;
+        synchronized (lock) { queue.put(px, w, h, pack, packN); g = fx; }
+        if (g != null) g.kick(); else postInvalidateOnAnimation();
     }
     void clearFrame() {
-        synchronized (lock) { frame = null; queue.clear(); }
+        synchronized (lock) { frame = null; queue.clear(); dropShots(); lookW = lookH = 0; }
+        LookView l = look;
+        if (l != null) { l.look.clear(); l.requestRender(); }
         dropCards();
+    }
+    /** The screen look's view, or null for the plain drawing (0.70). The picture that's up goes along, so neither starts black in a paused game. */
+    void setLook(LookView l) {
+        LookView was = look;
+        if (l == was) return;
+        synchronized (lock) {
+            if (l != null) {
+                takePending();
+                if (frame != null) {
+                    int w = frame.getWidth(), h = frame.getHeight();
+                    ByteBuffer b = ByteBuffer.allocateDirect(w * h * 2).order(java.nio.ByteOrder.nativeOrder());
+                    frame.copyPixelsToBuffer(b);
+                    l.look.clear(); l.look.put(b, w, h); lookW = w; lookH = h;
+                } else { l.look.clear(); lookW = lookH = 0; }
+                queue.clear();
+            } else { queue.clear(); frame = null; was.look.last(queue); }
+            look = l;
+        }
+        setBackgroundColor(l != null ? 0 : 0xFF000000);
+        invalidate();
+    }
+
+    // HD-2D EFFECTS (0.68, Secret of Mana Dual 0.59's way): with one on, Gfx's thread takes the waiting pictures instead of
+    // onDraw and hands each back drawn, as a hardware bitmap (a Shot); they are shown one a draw, oldest first, as the queue's are.
+    private Gfx fx;                                          // under lock
+    private final java.util.ArrayDeque<Gfx.Shot> shots = new java.util.ArrayDeque<Gfx.Shot>();
+    private Gfx.Shot shot, shotWas;                          // on the screen; the one before, which the render thread may still read
+    /** Why the effects can't run here, or "": Android before 10, or what went wrong (until the app starts again). */
+    volatile String fxCant = Gfx.can() ? "" : "NEEDS ANDROID 10";
+    private final Paint shotPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Gfx.Host fxHost = new Gfx.Host() {
+        public boolean next(Gfx.Frame f) {
+            synchronized (lock) {
+                FrameQueue.Slot q = queue.take();
+                if (q == null) return false;
+                f.w = q.w; f.h = q.h;
+                q.pic.rewind(); q.pic.limit(q.w * q.h * 2); f.pic.clear(); f.pic.put(q.pic); f.pic.rewind(); q.pic.clear();
+                // a packet of another size isn't this picture's: it is drawn as it is
+                if (q.packN == GfxRenderer.HEAD + q.w * q.h && q.pack.getInt(4) == q.w && q.pack.getInt(8) == q.h) {
+                    q.pack.rewind(); q.pack.limit(q.packN); f.pack.clear(); f.pack.put(q.pack); q.pack.clear(); f.pack.rewind(); f.plainW = 0;
+                } else if (f.plainW != q.w || f.plainH != q.h) { GfxRenderer.plain(f.pack, q.w, q.h); f.plainW = q.w; f.plainH = q.h; }
+                return true;
+            }
+        }
+        public void place(int pw, int ph, RectF out) { GameView.this.place(pw, ph, out); }
+        public void shot(Gfx.Shot s) {
+            synchronized (lock) {
+                if (fx == null || Thread.currentThread() != fx) { s.close(); return; }   // switched off meanwhile
+                shots.add(s);
+                while (shots.size() > 2) fx.give(shots.poll());
+            }
+            postInvalidateOnAnimation();
+        }
+        public void failed(final String why) {
+            synchronized (lock) { if (Thread.currentThread() != fx) return; fxCant = why; fx = null; dropShots(); }
+            if (host != null) host.effectsFailed(why);
+            postInvalidateOnAnimation();
+        }
+    };
+
+    /** The effects on (GfxRenderer's bits), 0 for none. UI thread. */
+    void effects(int bits) {
+        synchronized (lock) {
+            if (bits == 0 || !fxCant.isEmpty()) { if (fx != null) { fx.finish(); fx = null; } }   // the last drawn picture stays until the core's next
+            else {
+                if (fx == null) { fx = new Gfx(fxHost); fx.start(); }
+                fx.set(bits);
+            }
+        }
+    }
+    /** The time an effects' picture takes, in ms, or -1 with none. */
+    float effectsMs() { synchronized (lock) { return fx == null ? -1 : fx.ms; } }
+
+    private void dropShots() {
+        for (Gfx.Shot s : shots) giveShot(s);
+        shots.clear(); giveShot(shotWas); giveShot(shot); shot = shotWas = null;
+    }
+    private void giveShot(Gfx.Shot s) { if (s == null) return; if (fx != null) fx.give(s); else s.close(); }
+    /** Under lock, on the UI thread: the next drawn picture. */
+    private void takeShot() {
+        Gfx.Shot s = shots.poll();
+        if (s == null) return;
+        giveShot(shotWas); shotWas = shot; shot = s;
     }
     /** Under lock, on the UI thread: the next picture into bitmaps the render thread isn't drawing from. */
     private void takePending() {
@@ -70,17 +167,16 @@ final class GameView extends View {
         if (b == null || b.getWidth() != q.w || b.getHeight() != q.h) b = frames[bmpIdx] = Bitmap.createBitmap(q.w, q.h, Bitmap.Config.RGB_565);
         q.pic.rewind(); b.copyPixelsFromBuffer(q.pic);
         frame = b;
+        if (shot != null) dropShots();                      // the effects are off again
     }
 
-    void layoutGame(int w, int h) {
-        float W = getWidth(), H = getHeight();
+    void layoutGame(int w, int h) { place(w, h, dst); }
+    /** Where a w x h picture goes in the view, into dst (Gfx's thread asks too, with a RectF of its own). */
+    private void place(int w, int h, RectF dst) {
+        int W = getWidth(), H = getHeight();
         if (W <= 0 || H <= 0) return;
-        if (aspect.equals("stretch")) { dst.set(0, 0, W, H); return; }
-        float s = Math.min(W / w, H / (float) h);
-        if (integer && s >= 1) s = (float) Math.floor(s);
-        float gw = w * s, gh = h * s;
-        float x = (W - gw) / 2f, y = (H - gh) / 2f;
-        dst.set(Math.round(x), Math.round(y), Math.round(x + gw), Math.round(y + gh));
+        int[] d = ScreenLook.place(W, H, w, h, aspect.equals("stretch"), integer);       // the same sums for both ways of drawing (0.70)
+        dst.set(d[0], d[1], d[0] + d[2], d[1] + d[3]);
     }
 
     /** WIDE VIEW: as wide as this view's shape allows at the rows asked for, even, so whole pixels stay centred. */
@@ -95,20 +191,36 @@ final class GameView extends View {
     @Override protected void onDraw(Canvas c) {
         Bitmap f;
         wantPicture();
+        if (look != null) {                 // SCREEN LOOK (0.70): the borders round LookView's picture, and what goes over it, sharp
+            int w = lookW, h = lookH;
+            if (w == 0 || h == 0) { c.drawColor(0xFF000000); return; }
+            layoutGame(w, h);
+            float px = dst.height() / h;
+            gamePx = aspect.equals("stretch") ? Math.min(px, dst.width() / w) : px;     // the cards' game pixel, as below
+            c.save();
+            c.clipRect(dst, android.graphics.Region.Op.DIFFERENCE);
+            drawBezels(c, px);
+            c.restore();
+            drawStats(c);
+            drawCard(c);
+            drawOsd(c);
+            return;
+        }
         synchronized (lock) {
-            takePending();
-            if (queue.waiting()) postInvalidateOnAnimation();   // the next refresh has one to show as well
-            f = frame;
+            if (fx == null) takePending(); else takeShot();
+            if (fx == null ? queue.waiting() : !shots.isEmpty()) postInvalidateOnAnimation();   // the next refresh has one to show as well
+            f = shot != null ? shot.bmp : frame;
             if (f == null) { c.drawColor(0xFF000000); return; }
             src.set(0, 0, f.getWidth(), f.getHeight());
-            layoutGame(f.getWidth(), f.getHeight());
-            float px = dst.height() / f.getHeight();
+            int fw = shot != null ? shot.pw : f.getWidth(), fh = shot != null ? shot.ph : f.getHeight();
+            layoutGame(fw, fh);
+            float px = dst.height() / fh;
             // The cards' game pixel (0.64): STRETCH in a view taller than 10:9 squeezes the picture sideways, so there it's
             // the narrower of the picture's two scales (by its rows alone an upright phone's view was 65 game pixels wide,
             // 5 letters a line). Then every view is 160 game pixels wide or more. (Bezels never draw under STRETCH.)
-            gamePx = aspect.equals("stretch") ? Math.min(px, dst.width() / f.getWidth()) : px;
+            gamePx = aspect.equals("stretch") ? Math.min(px, dst.width() / fw) : px;
             drawBezels(c, px);
-            c.drawBitmap(f, src, dst, pix);
+            c.drawBitmap(f, src, dst, shot == null || src.width() == Math.round(dst.width()) ? pix : shotPaint);
         }
         drawStats(c);
         drawCard(c);
@@ -250,7 +362,7 @@ final class GameView extends View {
 
     /** Compact status in the side borders, used when there is no Link screen. */
     private void drawHud(Canvas c, float px, int accent) {
-        if (hudTick++ % 10 == 0) readHud();
+        if (look != null || hudTick++ % 10 == 0) readHud();     // with a look on this draws every 6th picture only
         if (!hudInGame) return;
         float lw = dst.left / px;                       // border width in GB pixels
         float lx = (dst.left - Math.min(lw - 8, 40) * px) / 2f, y = dst.top + 16 * px;

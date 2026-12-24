@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.jack.shantaedual"
-    android:versionCode="66"
-    android:versionName="0.66">
+    android:versionCode="70"
+    android:versionName="0.70">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="33" />
     <!-- RetroAchievements (0.61): only while it's switched on, to retroachievements.org -->
     <uses-permission android:name="android.permission.INTERNET" />

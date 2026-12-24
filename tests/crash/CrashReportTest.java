@@ -19,6 +19,12 @@ public class CrashReportTest {
         return b.toString();
     }
 
+    /** Does a run that got this far, ended for this reason (Android's record), make a report? */
+    static boolean reported(String state, int reason) {
+        CrashReport.Inputs i = in(trail(CrashReport.FG, "START pressed", state)); i.exitReason = reason;
+        return CrashReport.build(i) != null;
+    }
+
     public static void main(String[] a) throws Exception {
         File dir = new File(a[0]);
         // ---- the trail: one per process, the last run's kept
@@ -42,6 +48,17 @@ public class CrashReportTest {
         check(j != null && j.startsWith("thread emu\n") && j.contains("IllegalStateException: AudioTrack not ready") && j.contains("at com.jack.shantaedual.CrashReportTest"), "Java handler: thread, error and stack written");
         check(passed[0], "Java handler: the earlier handler still runs (Android ends the app)");
         check(CrashReport.read(CrashReport.trail, 10000).contains("UNCAUGHT java.lang.IllegalStateException"), "Java handler: in the trail");
+
+        // ---- whose exit record: SotN Dual's list on the Duo after a force stop (Dec 23 2026), newest first
+        String app = "com.jack.shantaedual", web = "com.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0";
+        String[] procs = { web, app, web, app }; int[] pids = { 31533, 31507, 30250, 30224 }, why = { 13, 10, 13, 10 };
+        int pick = -1;
+        for (int k = 0; k < procs.length && pick < 0; k++) if (CrashReport.ownExit(procs[k], pids[k], app, 31742)) pick = k;
+        check(pick == 1, "exit record: the app's own, not the WebView helper's");
+        check(pick == 1 && !reported(CrashReport.FG, why[pick]), "exit record: a force stop on screen makes no report");
+        check(reported(CrashReport.FG, why[0]), "exit record: the helper's, read as the app's, would have (the bug)");
+        check(!CrashReport.ownExit(app, 31742, app, 31742) && !CrashReport.ownExit(null, 1, app, 31742), "exit record: not this run's, nor a nameless one");
+        check(CrashReport.ownExit(app, 5, app, 31742) && reported(CrashReport.FG, 5), "exit record: a real native crash is still reported");
 
         // ---- when there is a report
         check(CrashReport.build(in(trail(CrashReport.FG, "menu closed", CrashReport.BG, CrashReport.CLOSED))) == null, "ended well (closed): no report");

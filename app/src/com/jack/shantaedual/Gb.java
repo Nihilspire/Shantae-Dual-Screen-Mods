@@ -34,8 +34,20 @@ final class Gb {
     static final long ROM_CRC = 0xE994B59BL;          // Shantae (USA), whole file
 
     /** "SHANTAE" in the cartridge header (the extraction route only works on this game). */
-    static boolean isShantae(byte[] rom) {
-        try { return rom.length > 0x150 && new String(rom, 0x134, 7, "ISO-8859-1").equals("SHANTAE"); } catch (Exception e) { return false; }
+    static boolean isShantae(byte[] rom) {        // 0x150 bytes, the whole header, are enough: 0.65-0.68 asked for more and refused every ROM picked
+        try { return rom.length >= 0x150 && new String(rom, 0x134, 7, "ISO-8859-1").equals("SHANTAE"); } catch (Exception e) { return false; }
+    }
+
+    /** The same of a file (a picked one, before it replaces the ROM in use). Tested by tests/rom/run.sh. */
+    static boolean isThisGame(java.io.File f) {
+        try {
+            byte[] b = new byte[0x150];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int n = 0, r;
+            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+            in.close();
+            return n == b.length && Gb.isShantae(b);
+        } catch (Exception e) { return false; }
     }
 
     static boolean inGame() { return Native.peek(GAME_STATE) == 2; }

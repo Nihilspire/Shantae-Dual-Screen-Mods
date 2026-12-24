@@ -146,6 +146,12 @@ int main(int argc, char **argv) {
     if (!strcmp(cmd, "run")) { int n = atoi(a); gb_set_pad(parse(b)); for (int i = 0; i < n; i++) step(); }
     else if (!strcmp(cmd, "wideinfo")) { int w, h, f; gb_frame(&w, &h, &f); printf("wide %d %d %d %d\n", w, gb_wide_left(), gb_wide_top(), gb_wide_bg_out()); }
     else if (!strcmp(cmd, "view")) gb_view(atoi(a), atoi(b));   /* WIDE VIEW: the picture's width, 160 off (the recomp build takes a height too) */
+    else if (!strcmp(cmd, "gfx")) gb_gfx_set(atoi(a));            /* GRAPHICS' effects (0.68): packets on or off */
+    else if (!strcmp(cmd, "gfxpack")) {                           /* the packet, then the picture as RGB565 (tests/gfx) */
+      int n, w, h, f; const uint8_t *k = gb_gfx_pack(&n); const uint16_t *p = gb_frame(&w, &h, &f); FILE *o = fopen(a, "wb");
+      if (k) { fwrite(k, 1, n, o); fwrite(p, 2, w * h, o); } fclose(o); }
+    else if (!strcmp(cmd, "gfxcheck")) { int w, h, f, o[12]; gb_gfx_check(gb_frame(&w, &h, &f), o);
+      printf("gfxcheck %s w %d flags %d compared %d other %d sky %d wall %d sharp %d near %d sprite %d alone %d\n", a, w, o[0], o[1], o[2], o[3], o[5], o[6], o[7], o[9], o[11]); fflush(stdout); }
     else if (!strcmp(cmd, "tap")) { for (int k = 0; k < 2; k++) { gb_set_pad(k ? 0 : parse(a)); for (int i = 0; i < 6; i++) step(); } }
     else if (!strcmp(cmd, "shot")) { int w, h, f; const uint16_t *p = gb_frame(&w, &h, &f); FILE *o = fopen(a, "wb");
       fprintf(o, "P6 %d %d 255\n", w, h);

@@ -99,6 +99,11 @@ final class CrashReport {
         File saved;                     // the copy in the app's own folder
     }
 
+    /** Is this exit record the app's own, from an earlier run? Android lists the WebView's helper process under the app's
+     *  package too ("com.android.webview:sandboxed_process0:..."), ended a moment after the app: read as the app's, a plain
+     *  force stop became "closed unexpectedly" (SotN Dual 0.19 on the Duo, Dec 23 2026), and a real crash's record could be missed. */
+    static boolean ownExit(String process, int pid, String pkg, int me) { return pid != me && pkg.equals(process); }
+
     /** ApplicationExitInfo.REASON_*: ints, so older API levels compile and the PC test needs no Android. */
     static String reasonName(int r) {
         switch (r) {

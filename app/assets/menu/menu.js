@@ -35,7 +35,7 @@
   }
   window.onAssets = function () { refreshInfo(); build(); draw(); music(); };
   window.onExtract = function (p) { info.extractPct = p; draw(); };
-  window.refresh = function () { refreshInfo(); if (page === 'ach') loadAch(); build(); draw(); music(); };   // 0.61: the list read again
+  window.refresh = function () { refreshInfo(); if (page === 'ach') loadAch(); if (page === 'cards') loadCards(); build(); draw(); music(); };   // 0.61: the list read again
   window.show = function (mode) { refreshInfo(); page = 'main'; sel = 0; scroll = 0; confirm = null; thumbs = {}; arm = null; stMsg = ''; tourBinds = null; build(); draw(); music(); };
   window.toast = function (m) { toastMsg = m; toastT = tick + 40; draw(); };
   // CONTROLLER BUTTONS (0.65, River King Dual 0.23's): the row changed; -1 cancelled (BACK); -2 refused (a combo's key the
@@ -54,6 +54,17 @@
     draw();
   }
   addEventListener('resize', resize);
+  /** SCREEN LOOK (0.70, ../link/screen.js) over what was just drawn. RetroAchievements' badges and a signed card's ink are on a
+   *  canvas of their own (#pics), which isn't bent, so the glass is flat while there are any. */
+  function showLook() {
+    var L = window.SdScreen, k = (info.settings || {}).screen;
+    if (L) { L.set(k === 'crt' && pics.length ? 'crtflat' : k); L.show(cv); }
+  }
+  /** Where a finger is, in the menu's pixels: under the CRT's curved glass, the part of the menu that's seen there. */
+  function touchAt(e) {
+    var u = e.clientX / innerWidth, v = e.clientY / innerHeight, q = window.SdScreen ? SdScreen.from(u, v) : [u, v];
+    return q[0] === u && q[1] === v ? [e.clientX * W / innerWidth, e.clientY * H / innerHeight] : [q[0] * W, q[1] * H];   // flat: the old sums
+  }
 
   // ------------------------------------------------------------------ pages
   function set(k, v) { H0.set(k, String(v)); info.settings[k] = v; }
@@ -82,6 +93,7 @@
         if (!info.linkShown) rows.push({ label: s.layout === 'single' ? 'LINK PANEL' : 'LINK SCREEN', fn: function () { H0.showLink(true); } });
         rows.push({ label: 'SAVE STATES', fn: function () { go('states'); } });     // 0.60: one page, SAVE and LOAD on each card
         if (raSet()) rows.push({ label: 'ACHIEVEMENTS', fn: openAch });                // 0.61: while a set is loaded
+        if (hasCards()) rows.push({ label: 'SIGNED CARDS', fn: openCards });           // 0.67: once an ending card is signed
         rows.push({ label: 'SETTINGS', fn: function () { go('settings'); } });
         rows.push({ label: 'RESET', fn: function () { ask('RESET THE GAME?', function () { H0.reset(); }); } });
         rows.push({ label: 'QUIT TO TITLE', fn: function () { H0.quit(); } });
@@ -109,6 +121,8 @@
       if (info.recomp) sub('RECOMP', 'recomp');
       // 0.61: RetroAchievements, softcore, off at first (Dual Playbook 13); the row says whether it's on, and opens its page
       if (info.ra) rows.push({ label: 'RETROACHIEVEMENTS', value: onoff(info.ra.on), nav: true, fn: function () { go('ra'); } });
+      // 0.67: the launcher's way to the signed cards (its first page keeps the standard rows); the pause menu has the row there
+      if (hasCards() && info.mode !== 'pause') rows.push({ label: 'SIGNED CARDS', value: '>', fn: openCards });
       sub('SYSTEM', 'system');
       backRow();
     } else if (page === 'ra') {
@@ -123,6 +137,8 @@
       raLines().forEach(function (l) { rows.push({ head: l[0], note: true, c: l[1] }); });
     } else if (page === 'ach') {
       // drawn and driven by achPage() / achPad(): the list and BACK, no rows
+    } else if (page === 'cards') {
+      // drawn and driven by cardsPage() / cardsPad(): a card, NEWER, BACK and OLDER, no rows
     } else if (page === 'recomp') {               // the recomp's changes to the game, on as upstream has them
       [['input_lag', 'LESS INPUT LAG'], ['smooth_moves', 'SMOOTH MOVES'], ['air_speed', 'AIR SPEED B'], ['fast_crawl', 'FAST CRAWL'],
        ['smooth_forms', 'SMOOTH FORMS'], ['easy_dance', 'EASY DANCE'], ['quick_steps', 'QUICK STEPS'], ['safe_transform', 'SAFE TRANSFORM']].forEach(function (o) {
@@ -139,6 +155,8 @@
         opt('COLORS', { lcd: 'GBC LCD', vivid: 'VIVID' }[s.color] || 'GBC LCD', function (d) { cycle('color', ['lcd', 'vivid'], d); });
         opt('ALL SPRITES', onoff(s.allSprites !== false), function () { set('allSprites', !(s.allSprites !== false)); });
       }
+      // SCREEN LOOK (0.70; Dual Playbook 05, the user: "Add the LCD filter, CRT ones"): on the game, the Link screen and these pages at once
+      opt('SCREEN LOOK', { lcd: 'LCD GRID', crt: 'CRT CURVED', crtflat: 'CRT FLAT' }[s.screen] || 'OFF', function (d) { cycle('screen', ['off', 'lcd', 'crt', 'crtflat'], d); });
       if (!info.linux) opt('WIDE VIEW', onoff(s.wideView !== false), function () { set('wideView', !(s.wideView !== false)); });
       if (info.recomp) opt('VIEW SIZE', { 144: 'NORMAL', 180: 'LARGER', 216: 'LARGEST' }[s.viewRows] || 'NORMAL', function (d) { cycle('viewRows', ['144', '180', '216'], d); });
       if (!info.linux) opt('16:9 BORDERS', onoff(s.bezels), function () { set('bezels', !s.bezels); });
@@ -234,9 +252,24 @@
       act('ADD 4 WARP SQUIDS', 'squids');
       act('9 LIVES', 'lives');
       sub('ROOM WARP', 'warp');
+      if (info.gfxOk) sub('HD-2D EFFECTS', 'gfx');
       rows.push({ head: '3D VIEW (LEVEL ROOMS)', note: true });
       opt('3D VIEW', onoff(s.view3d), function () { set('view3d', !s.view3d); });
       opt('3D CAMERA', CAM_NAMES[s.cam3d] || 'FLAT', function (d) { cycle('cam3d', Object.keys(CAM_NAMES), d); });
+      backRow();
+    } else if (page === 'gfx') {
+      // HD-2D EFFECTS (0.68, native/gfxmap.inc and GfxRenderer.java; Dual Playbook 05): all off at first
+      if (info.gfxCant) {
+        (/ANDROID/.test(info.gfxCant) ? ['THESE NEED', 'ANDROID 10 OR NEWER'] : ['THESE STOPPED WORKING.', 'RESTART THE APP TO RETRY']).forEach(function (t) { rows.push({ head: t, note: true }); });
+      }
+      [['gfxRays', 'SUN RAYS'], ['gfxGlow', 'GLOW'], ['gfxBlur', 'DEPTH BLUR'], ['gfxDepth', 'LAYER DEPTH'], ['gfxColor', 'COLOR + VIGNETTE']].forEach(function (o) {
+        opt(o[1], onoff(s[o[0]]), function () { set(o[0], !s[o[0]]); });
+      });
+      if (!info.gfxCant) {
+        if (s.view3d) rows.push({ head: 'OFF WHILE 3D VIEW IS ON', note: true });
+        rows.push({ head: 'IN LEVELS AND TOWNS ONLY', note: true });
+        if (info.mode === 'pause') rows.push({ head: 'RESUME TO SEE A CHANGE', note: true });
+      }
       backRow();
     } else if (page === 'warp') {                      // map ids the game starts at (SHANTAE-RAM.md, "Dev room warp")
       WARPS.forEach(function (w) {
@@ -479,6 +512,11 @@
     pctx.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in pctx) pctx.imageSmoothingQuality = 'high';
     pics.forEach(function (p) {
+      if (p.ink) {                                                   // a signed card's signature (0.67)
+        pctx.save(); pctx.scale(sx, sy); drawInk(pctx, p.ink, p.x, p.y, p.w, p.h); pctx.restore();
+        if (tb) pctx.clearRect(tb[0] * sx, tb[1] * sy, tb[2] * sx, tb[3] * sy);   // the toast stays over it
+        return;
+      }
       var im = picImg(p.u);
       if (!im) return;
       if (tb && p.x < tb[0] + tb[2] && p.x + p.s > tb[0] && p.y < tb[1] + tb[3] && p.y + p.s > tb[1]) return;   // under the toast
@@ -602,6 +640,132 @@
              hits: hit.map(function (b) { return [b.id || '', b.x, b.y, b.w, b.h]; }) };
   };
 
+  // ------------------------------------------------------------------ SIGNED CARDS (0.67, Dual Playbook 05 "Signed cards get no tab")
+  /* The ending cards signed on the Link screen, one at a time, the newest first: on the pause menu's first page, and in the
+   * launcher under SETTINGS, once there is one (info.cards). The Link page hands the app each card ready to draw (link.js
+   * sendCards, Host.cards): {at, date, clock, dev, rows: [[label, value, tone]...], s: the signature's strokes, or png: the
+   * picture that a card signed before 0.67 has instead}. Left and right, or NEWER and OLDER, go to another; A, B and BACK
+   * go back to the row it was opened from. The strokes are drawn on #pics, at the screen's own resolution. */
+  var cards = [], cardAt = 0, cardPics = {}, cardDrawn = null;
+  function hasCards() { return info.cards > 0 && !!H0.cards; }
+  function loadCards() {
+    var was = cards[cardAt] ? cards[cardAt].at : 0, k = -1;
+    try { cards = JSON.parse(H0.cards()); } catch (e) { cards = []; }
+    cards = Array.isArray(cards) ? cards.filter(function (c) { return c && c.at; }) : [];
+    cards.forEach(function (c, i) { if (c.at === was) k = i; });          // the one on the screen stays there
+    cardAt = k >= 0 ? k : Math.max(0, Math.min(cardAt, cards.length - 1));
+  }
+  function openCards() { cards = []; cardAt = 0; loadCards(); go('cards'); }
+  function cardStep(d) { cardAt = Math.max(0, Math.min(cards.length - 1, cardAt + d)); }
+  function cardsPad(k) {
+    if (k === 'left') cardStep(-1); else if (k === 'right') cardStep(1);
+    else if (k === 'ok' || k === 'back') back();
+  }
+  /** A signature fitted into a box as the Link page fits it (link.js drawInk): as large as it goes in its own proportions,
+   *  centred, and never over 1.6 times the box's width for each unit, so a dot stays a dot. */
+  function drawInk(g, strokes, x, y, w, h) {
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    strokes.forEach(function (s) { s.forEach(function (p) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }); });
+    if (x1 < x0) return null;
+    var m = Math.max(2, Math.min(4, h * 0.08)), k = Math.min((w - 2 * m) / Math.max(0.004, x1 - x0), (h - 2 * m) / Math.max(0.004, y1 - y0), (w - 2 * m) * 1.6);
+    var ox = x + w / 2 - (x0 + x1) / 2 * k, oy = y + h / 2 - (y0 + y1) / 2 * k, pen = Math.max(1.3, Math.min(2.2, 3 * k / H));
+    g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+    g.strokeStyle = g.fillStyle = C.white; g.lineWidth = pen; g.lineCap = g.lineJoin = 'round';
+    strokes.forEach(function (s) {
+      g.beginPath();
+      if (s.length === 1) { g.arc(ox + s[0][0] * k, oy + s[0][1] * k, pen / 2, 0, 2 * Math.PI); g.fill(); return; }
+      s.forEach(function (p, i) { if (i) g.lineTo(ox + p[0] * k, oy + p[1] * k); else g.moveTo(ox + p[0] * k, oy + p[1] * k); });
+      g.stroke();
+    });
+    g.restore();
+    return [ox + x0 * k, oy + y0 * k, (x1 - x0) * k, (y1 - y0) * k];
+  }
+  /** A signature kept as a picture (a card signed before 0.67: white on clear, the old field's size), cropped to its ink:
+   *  null while it loads, false when there's none. */
+  function cardPic(c) {
+    var key = String(c.at);
+    if (cardPics[key] !== undefined) return cardPics[key];
+    if (!/^data:image\/png;base64,/.test(c.png || '')) { cardPics[key] = false; return false; }
+    cardPics[key] = null;
+    var im = new Image();
+    im.onload = function () {
+      var oc = document.createElement('canvas'); oc.width = im.width; oc.height = im.height;
+      var ox = oc.getContext('2d'); ox.drawImage(im, 0, 0);
+      var d = ox.getImageData(0, 0, im.width, im.height).data, x0 = im.width, y0 = im.height, x1 = -1, y1 = -1;
+      for (var y = 0; y < im.height; y++) for (var x = 0; x < im.width; x++)
+        if (d[(y * im.width + x) * 4 + 3]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      cardPics[key] = x1 < 0 ? false : { im: im, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      draw();
+    };
+    im.onerror = function () { cardPics[key] = false; draw(); };
+    im.src = c.png;
+    return null;
+  }
+  function cardsPage(y0) {
+    var n = cards.length, c = cards[cardAt], cx = W / 2, backH = 14, backY = H - 4 - backH, TONE = [C.white, C.green, C.gold];
+    var count = n ? (cardAt + 1) + ' OF ' + n + (n > 1 && !cardAt ? ' - THE NEWEST' : '') : 'NO SIGNED CARDS YET';
+    cardDrawn = { count: count, words: [], field: null, sig: null, frame: null };
+    G.textC(ctx, count, cx + 1, y0 + 1, '#000'); G.textC(ctx, count, cx, y0, C.lgrey);       // a shadow: on a narrow screen it crosses the sky's moon
+    if (c) {
+      // the card as the Link screen showed it: its rows in two columns where they fit, the signature with the date and time
+      // beside it. As tall as its parts need, in the middle of the room
+      var top = y0 + 12, room = backY - 4 - top, wT = Math.floor(Math.min(W - 8, 336) / 8), iw = wT * 8 - 20;
+      var list = Array.isArray(c.rows) ? c.rows : [], cols = iw >= 270 ? 2 : 1, colW = Math.floor((iw - 10 * (cols - 1)) / cols), per = Math.ceil(list.length / cols);
+      var head = per * 10 + 4 + (c.dev ? 11 : 0), hT = Math.floor(Math.min(room, head + 20 + 110) / 8);
+      var x = Math.round(cx - wT * 4), y = top + Math.max(0, (room - hT * 8) >> 1), ix = x + 10, iy = y + 10, end = y + hT * 8 - 10, title = 'QUEST COMPLETE';
+      G.frame(ctx, x, y, wT, hT, BOX);
+      ctx.fillStyle = '#000'; ctx.fillRect(x + 10, y, title.length * 8 + 4, 8); G.text(ctx, title, x + 12, y, C.gold);
+      cardDrawn.frame = [x, y, wT * 8, hT * 8];
+      var say = function (t, tx, ty, col, right) { if (right) G.textR(ctx, t, tx, ty, col); else G.text(ctx, t, tx, ty, col); cardDrawn.words.push([t, right ? tx - t.length * 8 : tx, ty, t.length * 8]); };
+      list.forEach(function (r, i) {
+        var lab = String(r[0]), v = String(r[1]), rx = ix + Math.floor(i / per) * (colW + 10), ry = iy + (i % per) * 10;
+        if ((lab.length + v.length + 1) * 8 > colW) lab = lab.replace('HEART HOLDERS', 'HEARTS').replace('FIGHTER GEAR', 'GEAR').replace('MONSTERS MET', 'MONSTERS');   // as the Link screen's
+        say(lab, rx, ry, C.lgrey); say(v, rx + colW, ry, TONE[r[2]] || C.white, true);
+      });
+      if (c.dev) say('DEV CODES USED', ix, iy + per * 10 + 2, C.red);
+      var fy = iy + head, fw = iw - 88, fh = end - fy, mid = fy + Math.floor(fh / 2), dx = ix + fw + 8;       // 88: the date's 10 letters and a gap
+      ctx.fillStyle = '#100820'; ctx.fillRect(ix, fy, fw, fh);
+      ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, fy + 0.5, fw - 1, fh - 1);
+      cardDrawn.field = [ix, fy, fw, fh];
+      var b = { ink: c.s, x: ix + 1, y: fy + 1, w: fw - 2, h: fh - 2 }, im = null;
+      if (Array.isArray(c.s) && c.s.length) {
+        if (pctx) pics.push(b); else drawInk(ctx, b.ink, b.x, b.y, b.w, b.h);
+        cardDrawn.sig = 'ink';
+      } else if ((im = cardPic(c))) {
+        var sc = Math.min(1, (b.w - 6) / im.w, (b.h - 6) / im.h), dw = Math.max(1, Math.round(im.w * sc)), dh = Math.max(1, Math.round(im.h * sc));
+        ctx.imageSmoothingEnabled = sc < 1;
+        ctx.drawImage(im.im, im.x, im.y, im.w, im.h, b.x + Math.round((b.w - dw) / 2), b.y + Math.round((b.h - dh) / 2), dw, dh);
+        ctx.imageSmoothingEnabled = false;
+        cardDrawn.sig = 'picture';
+      } else if (im === false) { G.textC(ctx, 'NO SIGNATURE', ix + fw / 2, mid - 4, C.grey); cardDrawn.sig = 'none'; }
+      say(String(c.date || ''), dx, mid - 14, C.white);
+      G.textC(ctx, String(c.clock || ''), dx + 40, mid - 2, C.gold, 2);
+      cardDrawn.clock = String(c.clock || '');
+    }
+    var bw = 72, bx = Math.round(cx - bw / 2);
+    cardBtn('BACK', 'back', bx, backY, bw, backH, true, true, back);       // where the controller's A is
+    if (n > 1) {
+      cardBtn('NEWER', 'newer', bx - bw - 6, backY, bw, backH, false, cardAt > 0, function () { cardStep(-1); }, -1);
+      cardBtn('OLDER', 'older', bx + bw + 6, backY, bw, backH, false, cardAt < n - 1, function () { cardStep(1); }, 1);
+    }
+  }
+  /** arrow: -1 one to the left of the words, 1 to the right. The game's font has an arrow for ">" only: the left one is it, mirrored. */
+  function cardBtn(label, id, x, y, w, h, on, live, fn, arrow) {
+    ctx.fillStyle = on ? C.sel : live ? C.dpurple : '#140a1e'; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = on ? C.gold : live ? C.dred : '#2a1838'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    var col = on ? C.white : live ? C.ink : '#4a3a5e', tw = label.length * 8 + (arrow ? 16 : 0), tx = Math.round(x + (w - tw) / 2);
+    G.text(ctx, label, tx + (arrow < 0 ? 16 : 0), y + 3, col);
+    if (arrow > 0) G.text(ctx, '>', tx + tw - 8, y + 3, col);
+    else if (arrow < 0) { ctx.save(); ctx.translate(tx + 8, 0); ctx.scale(-1, 1); G.text(ctx, '>', 0, y + 3, col); ctx.restore(); }
+    hit.push({ x: x, y: y - 3, w: w, h: h + 7, id: id, fn: live ? function () { fn(); } : function () {} });       // to the screen's edge
+  }
+  // tests/signtest.py: the cards as loaded, the one shown, what was drawn and where
+  window._cardsState = function () {
+    return { page: page, n: cards.length, at: cardAt, card: cards[cardAt] || null, drawn: cardDrawn, W: W, H: H, sel: sel,
+             ink: pics.filter(function (p) { return p.ink; }).map(function (p) { return [p.x, p.y, p.w, p.h]; }), rows: rows.map(function (r) { return r.label || r.head || ''; }),
+             buttons: hit.filter(function (b) { return b.id; }).map(function (b) { return [b.id, b.x, b.y, b.w, b.h]; }) };
+  };
+
   // ------------------------------------------------------------------ input
   // Konami code on the launcher's main screen (up up down down left right left right B A) shows or hides the playtest
   // codes. Hidden, they are also switched off.
@@ -632,7 +796,7 @@
     kon = 0;
     var on = !(info.settings || {}).devUnlock;
     set('devUnlock', on);
-    if (!on) { set('codeHearts', false); set('codeGems', false); set('view3d', false); }
+    if (!on) { set('codeHearts', false); set('codeGems', false); set('view3d', false); ['gfxRays', 'gfxGlow', 'gfxBlur', 'gfxDepth', 'gfxColor'].forEach(function (k) { set(k, false); }); }
     toast(on ? 'PLAYTEST CODES UNLOCKED' : 'PLAYTEST CODES HIDDEN');
     return true;
   }
@@ -654,6 +818,7 @@
     if (waiting >= 0) { if (k === 'back') back(); draw(); return; }
     if (page === 'states') { statesPad(k); refreshInfo(); build(); draw(); return; }
     if (page === 'ach') { achPad(k); draw(); return; }                // 0.61: a pad move only moves the mark
+    if (page === 'cards') { cardsPad(k); draw(); return; }
     if (k === 'up' || k === 'down') {
       var d = k === 'up' ? -1 : 1, i = sel;
       // 0.65: past the main page's dim rows too (START GAME before a ROM); RETROACHIEVEMENTS' LOGGING IN... can still be reached
@@ -669,7 +834,7 @@
   cv.addEventListener('pointerdown', function (e) {
     Mu.resume();
     if (info.extracting) return;
-    var x = e.clientX * W / innerWidth, y = e.clientY * H / innerHeight;
+    var q = touchAt(e), x = q[0], y = q[1];
     for (var i = hit.length - 1; i >= 0; i--) {
       var b = hit[i];
       if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) { b.fn(x - b.x < b.w / 3 ? -1 : 1); refreshInfo(); build(); draw(); return; }
@@ -679,7 +844,7 @@
   var startY = null;
   cv.addEventListener('touchstart', function (e) { startY = e.touches[0].clientY; }, { passive: true });
   cv.addEventListener('touchmove', function (e) {
-    if (startY == null || tourOn()) return;                           // the tour's frame stays on its row
+    if (startY == null || tourOn() || page === 'cards') return;       // the tour's frame stays on its row; a signed card has no list
     var dy = (e.touches[0].clientY - startY) * H / innerHeight;
     if (page === 'ach') { if (Math.abs(dy) >= 1) { achTop = Math.max(0, achTop - Math.round(dy)); startY = e.touches[0].clientY; draw(); } return; }   // by the pixel
     if (Math.abs(dy) > 12) { scroll = Math.max(0, scroll - Math.sign(dy)); startY = e.touches[0].clientY; draw(); }
@@ -730,7 +895,8 @@
   }
 
   var cutRows = [], listBox = null;                    // rows whose value was cut short in the last draw, the list's frame (tests/keymap/buttonstest.py)
-  function draw() {
+  function draw() { drawMenu(); showLook(); }
+  function drawMenu() {
     hit = []; pics = []; cutRows = []; listBox = null;
     if (info.extracting) { drawExtract(); drawPics(); return; }
     ctx.drawImage(skyline(), 0, 0);
@@ -744,7 +910,7 @@
       }
     });
     if (page === 'ach') { achPage(); finish(); return; }              // 0.61: its own heading
-    var cx = W / 2, y = page === 'states' ? 6 : 12;
+    var cx = W / 2, y = page === 'states' || page === 'cards' ? 6 : 12;
     if (page === 'main' && info.mode !== 'pause') {
       G.textC(ctx, 'Shantae', cx + 2, y + 6, C.dred, 3);
       G.textC(ctx, 'Shantae', cx, y + 4, C.gold, 3);
@@ -758,13 +924,14 @@
     } else {
       var title = { main: 'PAUSE', states: 'SAVE STATES', settings: 'SETTINGS', display: 'DISPLAY', screens: 'SCREENS',
                     controls: 'CONTROLS', buttons: 'CONTROLLER', sound: 'SOUND', gameplay: 'GAMEPLAY', system: 'SYSTEM',
-                    dev: 'PLAYTEST CODES', warp: 'ROOM WARP', ra: 'RETROACHIEVEMENTS' }[page] || '';
+                    dev: 'PLAYTEST CODES', warp: 'ROOM WARP', gfx: 'HD-2D EFFECTS', ra: 'RETROACHIEVEMENTS', cards: 'SIGNED CARDS' }[page] || '';
       var ts = title.length * 16 <= W - 8 ? 2 : 1;                 // RETROACHIEVEMENTS is too wide at 2 on 256
       G.textC(ctx, title, cx + 1, y + 1 + (ts === 1 ? 4 : 0), C.dred, ts);
       G.textC(ctx, title, cx, y + (ts === 1 ? 4 : 0), C.gold, ts);
       y += 24;
     }
     if (page === 'states') { statesPage(y); finish(); return; }
+    if (page === 'cards') { cardsPage(y); finish(); return; }        // 0.67
     if (page === 'main') tourCursor();                               // the row a tour step is about gets the cursor (0.62)
     var centered = page === 'main', rowH = centered ? 16 : 12;
     if (page === 'settings') rowH = 14;
@@ -1038,11 +1205,13 @@
     // a pick that isn't Shantae is refused and the ROM there stays (MainActivity.isThisGame, 0.65)
     if (has['PICK ROM']) list.push(['PICK ROM', 'Pick your ROM file here. The app keeps a copy, so you only do this once. It then records the title music from the ROM, which takes a moment. After that, START GAME can be used.', rw['PICK ROM'] || null]);
     if (has['CHANGE ROM']) list.push(['CHANGE ROM', 'This picks another copy of the ROM file. If it is not Shantae, it is refused and the one you have stays.', rw['CHANGE ROM'] || null]);
-    list.push(['SETTINGS', 'This opens the options for the display, screens, controls, sound and gameplay' + (info.ra ? ', and for RetroAchievements' : '') + '. APP TOUR, under SYSTEM, shows this tour again.', rw.SETTINGS || null]);
+    list.push(['SETTINGS', 'This opens the options for the display, screens, controls, sound and gameplay' + (info.ra ? ', and for RetroAchievements' : '') + '.' +
+      (hasCards() ? ' SIGNED CARDS shows the ending cards you have signed.' : '') + ' APP TOUR, under SYSTEM, shows this tour again.', rw.SETTINGS || null]);
     if (b.how) list.push(['THE FOOT', 'The line at the bottom gives the app\'s version, the emulator it runs on with its licence, and how the app is using your screens. To change that, go to SCREENS in SETTINGS.', b.how]);
-    // Back: Link over the game or its slid-in panel goes first (MainActivity.dispatchKeyEvent); SELECT and START held together
-    // (the frame loop); the PAUSE MENU key, named by where it's set; the touch pad's three-bar button (TouchPadView)
-    list.push(['IN PLAY', 'To open the pause menu during play, press Back, or SELECT and START together, or the button set as PAUSE MENU in CONTROLLER BUTTONS. The three-bar button on the touch pad opens it too. If Link is showing over the game, Back closes Link first. In menus, the d-pad moves the cursor, A selects and B goes back.', null]);
+    // Back, SELECT and START held together (the frame loop), the PAUSE MENU key, named by where it's set, and the touch pad's
+    // three-bar button (TouchPadView) go one step a press since 0.67 (MainActivity.stepBack): Link over the game, or its
+    // slid-in panel, goes first. So does the ending card's signing field, which isn't worth a word here
+    list.push(['IN PLAY', 'To open the pause menu during play, press Back, or SELECT and START together, or the button set as PAUSE MENU in CONTROLLER BUTTONS. The three-bar button on the touch pad opens it too. If Link is showing over the game, the first press closes Link instead. In menus, the d-pad moves the cursor, A selects and B goes back.', null]);
     // the combos only count with the COMBO KEY already held (MainActivity.comboKey), so the words give the order. FAST FORWARD
     // has a key of its own too (R1 by default, before the COMBOS heading), which the words say when it's the combo's.
     var ck = tourKey('COMBO KEY', true, 'L3'), ff = tourKey('FAST FORWARD', true, 'R1'), fk = tourKeys('FAST FORWARD', false) || [];

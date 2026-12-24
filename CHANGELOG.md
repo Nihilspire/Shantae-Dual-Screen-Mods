@@ -1,4 +1,4 @@
-# Shantae Dual 0.66
+# Shantae Dual 0.70
 
 One APK: Shantae (USA) for Game Boy Color on one screen, a Shantae-styled Link screen on the other.
 Built from Metroid Dual 0.45; the NES core is swapped for Game Boy Color and the rest keeps the same structure.
@@ -50,7 +50,7 @@ menu. Default keys: R1 fast forward (a toggle), L1 Link panel, L2 / R2 quick sav
 buttons) turbo B / A; with L3 held, L1 / L2 save / load slot 1, R1 fast forward, X (held) rewind.
 
 ## Settings
-DISPLAY (shape, integer scale, colours GBC LCD / VIVID, frame blend, borders, FPS), SCREENS, CONTROLS, SOUND,
+DISPLAY (shape, integer scale, colours GBC LCD / VIVID, all sprites, SCREEN LOOK, WIDE VIEW, borders, FPS), SCREENS, CONTROLS, SOUND,
 GAMEPLAY (NO SLOWDOWN, GBA MODE, REWIND), SYSTEM (change ROM, skip launcher, record the title music, IMPORT SAVE,
 EXPORT SAVE, app tour, version and licences). The Konami code on the launcher shows
 or hides PLAYTEST CODES (infinite hearts/gems, all items, all dances, +heart, squids, lives, and 0.10's ROOM WARP: pick
@@ -76,6 +76,90 @@ room (menus, maps, the title, fades) shows the normal 2D picture).
   the driver: same frames, only the extra sprite pixels differ). `drive`: `opt dual_sprite_limit off|on`.
 - **GBA MODE** (on by default, applies after RESET or a new start): Gambatte's GBA hardware mode, the game's own
   "GBA ENHANCED" mode: brighter colours and the Tinkerbat transformation.
+
+## Screen look, and HD-2D benched (0.70)
+The user, Dec 24: "Let's bench the HD-2D. I don't see the screen look options. Add the LCD filter, CRT ones then we can publish".
+- **SCREEN LOOK**, SETTINGS > DISPLAY: OFF, LCD GRID, CRT CURVED or CRT FLAT, the Dual Playbook's standard (05 "Screen look"). It's
+  on the game, the Link screen, the launcher and the pause menu at once, so each look shows as it's picked. It's off at first, and
+  off is the picture as it was.
+- **LCD GRID** draws red, green and blue stripes in each game pixel and a dark line round it. **CRT FLAT** draws scanlines that
+  swell where the picture is bright, a fine color mask and a slight softness sideways. **CRT CURVED** adds bent glass with black
+  corners. All three keep the picture about as bright as it was. On a small picture the pattern fades: whole from 3 screen pixels
+  to a game pixel, gone at 1.5.
+- **What stays plain:** the 16:9 borders, RetroAchievements' cards, messages and SHOW FPS, sharp and straight over the look.
+- **On curved glass a tap goes to what's seen under the finger**, on the Link screen and in the menus, and so does the pen on the
+  signing field. The menus are flat while RetroAchievements' badges or a signed card's ink are up: those lie on a layer above.
+- **A phone that can't draw a look** gets the plain picture back by itself.
+- **HD-2D effects are benched.** Their row is gone from PLAYTEST CODES, a switch left on by 0.68 or 0.69 does nothing, and the
+  library is built without their map, so it's 0.67's byte for byte. Their code is parked (`MainActivity.HD2D` says how to take it up
+  again), and the desktop driver and `tests/gfx` still have it.
+- **Code:** `ScreenLook.java` (the shader; no Android but GLES20), `LookView.java` (its GL surface, under `GameView`, there only
+  while a look is on), `MainActivity.applyLook`, and `assets/link/screen.js` for the pages, with the same shader text. From Wario Land
+  2 Dual 0.24, which has it from River King Dual.
+- **Shantae Link and the 3DS** don't change. Link's page carries screen.js at its next build but never turns it on: RetroArch
+  draws the game there.
+- **Checked on the PC, not on a device yet** (its GPU, the speed, and the surface under the window are for a device): see Test.
+
+## Picking a ROM works again (0.69)
+0.65 to 0.68 refused every ROM with NOT SHANTAE (USA), the right one too: the check read the header's 0x150 bytes, then asked for
+more than 0x150. A ROM picked before 0.65 stayed in use, so only new installs and CHANGE ROM were hit. `Gb.isThisGame` is the
+check now, and `tests/rom/run.sh` runs it on real files.
+
+## HD-2D effects (0.68; benched in 0.70)
+Five effects for the game's picture, from Secret of Mana Dual 0.59, made again for a game seen from the side. They are in
+SETTINGS > GAMEPLAY > PLAYTEST CODES > HD-2D EFFECTS, all off at first, and need Android 10.
+- **SUN RAYS:** soft shafts of light from the upper left, outdoors only, thinner under trees and ledges; cooler and weaker at night.
+- **GLOW:** gems, fire, magic and lamps shine a little. By day outdoors the scenery shines less.
+- **DEPTH BLUR:** the sky and the scenery far behind go soft. Shantae, enemies, the ground and platforms stay sharp, and so do
+  town streets and the town gates.
+- **LAYER DEPTH:** figures, trees and ledges throw a soft shade on the wall behind them, and ledges are lit along the top.
+- **COLOR + VIGNETTE:** richer colors and darker corners.
+
+They work in levels and towns. The status bar, talk boxes, menus, the title and the ending are drawn as before, and with every
+effect off the app draws exactly as 0.67 did. They are off while the codes are hidden or 3D VIEW is on. SHOW FPS adds GFX, the
+time a picture takes them. Not made: shadows under feet, cloud shade and weather, which Secret of Mana has for its view from above.
+- How: `native/gfxmap.inc` works out what each pixel is (sky, wall behind, sharp scenery, near things, a sprite, left alone)
+  from the level data, the tile map and the sprites, reading only. `GfxRenderer.java` draws from that in OpenGL ES 2, on
+  `Gfx.java`'s own thread. If that fails the plain picture comes back and the menu page says so.
+- Also in 0.68: a force stop with the app in front no longer shows THE LAST RUN's crash report at the next start (the exit
+  record of Android's WebView helper was read as the app's; fixed Dec 23, from Symphony of the Night Dual 0.20).
+
+## Tap to sign (0.67)
+The user, Dec 19: "Add the new END CARD signing standard (Tap t Sign)", the Dual Playbook's "Tap to sign: the field fills
+the screen" (05, from Portrait of Ruin Dual). The signature field on the ending card was cramped to write in, so now it's a
+button:
+- **TAP TO SIGN.** A tap on the card's field, a stroke begun on it, or SIGN under it opens a signing field over the whole
+  screen Link is on, as the finger lifts. CLEAR, BACK and SAVE are under it, 48 dp tall (less only where that would take
+  more than about a sixth of the page). CLEAR and SAVE are dim until there's ink. The credits run on underneath.
+- **In every layout.** On a second display the page has that screen already. SINGLE SCREEN's panel, the Link side panel and
+  a SPLIT with no HINGE GAP grow to the whole window while the field is open. Across a hinge or a HINGE GAP the field keeps
+  Link's own half.
+- **SAVE** keeps the card and brings it back with the signature fitted into its field, in the shape it was written (0.65 and
+  0.66 stretched a drawing when the screen changed shape). The button then says SIGN AGAIN, which replaces that card and
+  doesn't add a second one. In SINGLE SCREEN, SAVE goes straight to 0.65's small box, and a tap on the box brings the whole
+  card back.
+- **BACK** brings the card back with the ink on it, marked NOT SAVED YET, with SAVE under it. The controller's Back and
+  PAUSE MENU go a step a press: the field folds (the ink stays), the panel shuts, the pause menu opens. Held down, they take
+  one step. In the menus a held A or B counts once too.
+- **The ending running out** doesn't take away an open field or a card with unsaved ink: that card stays, with CLOSE. In
+  SINGLE SCREEN a card closed by mistake is back when the panel is opened again while that ending still runs.
+- **Writing.** The first finger down writes; a resting palm draws nothing and presses nothing. For 250 ms after the card, the
+  field or the small box comes up, nothing on it answers, so the second half of a double tap does nothing.
+- **SIGNED CARDS**, a new row in the pause menu (under ACHIEVEMENTS) and in the launcher's SETTINGS (above SYSTEM), there
+  once a card is signed: the signed cards one at a time, the newest first, left and right for another. Cards signed before
+  0.67 are there too, with the four numbers kept at the time. It takes the place of SIGNED RUNS under STATS in Shantae Dual.
+- **Shantae Link** gets the same card at its next build, with the signing field over its whole page, and keeps SIGNED RUNS.
+- **Code:** `link.js` (`openPad`, `drawPad`, `saveCard`, `drawInk`, `sendCards`; a signature is kept as its strokes, in
+  shares of the signing field's shorter side), `MainActivity` (`setPanelFull`, `dropFull`, `stepBack`, and `keepCards`, which
+  writes `files/cards.json`), `DualLayout` and `menu.js` (`cardsPage`). The library is 0.66's byte for byte.
+- **Checked** on the desktop driver and in headless Chromium, not yet on a device: `tests/signtest.py` (new, 1,091 checks)
+  and `tests/cardsmalltest.py` (rewritten, 298) sign with real touches, at each device's real density, with the app's side
+  played by `tests/signcard.py`. The playthrough signs its card the new way (a new game to THE END, 71 checks). The other
+  page suites pass as with 0.66: the launcher and pause menu (84), the app tours (15,553, Shantae Link's with them), the
+  quiet screen (732), the shop helper (900), the boss panel (154), the caravan (187), the open-area map (54), save states (85
+  and 66), RetroAchievements' menus (840), CONTROLLER BUTTONS (75), LINK BUTTONS (NORMAL pixel for pixel as 0.64 in play),
+  SINGLE SCREEN's panel, auto dance, the bestiary, icons, and linktest in both modes. Outside the ending, Shantae Link's view
+  in RetroArch mode is as Link 0.21's (230).
 
 ## Shop helper (0.66)
 The user, Dec 17: "We need a shop helper, that shows the item description, icon and description when in a shop". While a
@@ -496,6 +580,34 @@ apt: clang lld llvm aapt zipalign apksigner dalvik-exchange openjdk-17-jdk-headl
   inside the panel, nothing overlapping), only FF to tap, paused, over the game, no ROM, Shantae Link's RetroArch mode.
   It also runs the node rule over every stored driver dump outside the shop folders (none may trip it). OUT: previews in
   the page's fallback font with stand-in words and no icons (safe to share); RENDERDIR: the real thing (game art).
+- Tap to sign (0.67): `tests/signtest.py [OUT] [--only=words in a layout's name]` signs the ending card in 14 layouts at
+  their real size and density: the Retroid Pocket Duo's two screens in every SCREENS layout, the Konkr, the AYANEO Pocket S
+  (upright too), the AYN Thor, a spanned Surface Duo, a SPLIT with a HINGE GAP, and Shantae Link. In each: the field opens on
+  the lift and fills its screen, the same 200 x 45 dp handwriting lands under the finger and keeps its shape on the card, in
+  the small box and in what's kept, double taps, a palm, a touch the system takes away, BACK a step a press, the pause menu,
+  the panel shut and opened, the ending running out. Then the lists handed to the app (broken ones too), storage that's
+  full, changes of screen, LINK BUTTONS, and the menus' SIGNED CARDS at eight shapes. OUT has the ROM's font.
+  `tests/signcard.py` is its kit, used by `cardsmalltest.py` and `playthrough.py` too: real touches, and `App`, which does
+  what `MainActivity` and `DualLayout` do with the page's calls. Its rules are copied by hand, so a change to those two
+  belongs there as well (the panel's sizes come from `PanelGeom` itself, on a desktop JVM).
+- SCREEN LOOK (0.70): `tests/look/screen_look.py MODE`, each about a minute or less.
+  - `top`: the app's own `ScreenLook.java` on the PC's OpenGL ES 2 (`gles/`, Mesa) over the game's pictures: the same shader text as
+    the pages', the light with a look on 0.8 to 1.15 of the light without, a line for each of the game's rows, no pattern at 1.5
+    screen pixels to one, the curved CRT's corners dark and the flat one's not, the same after a new GL context (134 checks).
+  - `view [shapes|overlays|running|system|threads]`: the app's own `GameView`, `LookView` and `applyLook` on a desktop JVM, over
+    stand-ins for Android's classes (`view/`), with the same OpenGL: every screen shape, a look picked in a paused game, off again,
+    borders, cards, messages and FPS as without a look, the screens swapped, sleep and wake, a GPU that refuses, looks switched at
+    full speed (241 checks). It needs a build's `out/apk/gen`. `SHOTS=folder` keeps its screens, which hold nothing from the game.
+  - `link [duo|thor|konkr|pocket|small|upright|panel|larger]`, `sign`, `menu`: the pages in headless Chromium: the light, the lines,
+    taps and the pen where a thing is seen on curved glass, a lost context and no WebGL (323, 65 and 250 checks).
+  - `same OLDASSETS [link|menu]`: with the look off, every page to the bit as an older version's `app/assets` draws it (158 pages
+    against 0.69's).
+  - `pics OUTDIR`: pictures to look at (game art).
+- Picking a ROM (0.69): `bash tests/rom/run.sh` runs the app's own check on the ROM, on its first bytes and on other files.
+- HD-2D effects (0.68): `tests/gfx/maptest.py [OLD_DRIVE]` holds RAM, VRAM, sound and picture with the effects' map on, off and on an
+  older driver byte for byte, and makes the picture again from what the map was read from. `tests/gfx/fxtest.py OUT [ID ...]` runs
+  the app's own GfxRenderer in Chromium's WebGL in the warp places: off is the plain picture, the status bar is never touched, the
+  light's limits, no flicker over 24 frames, no rays indoors. OUT has game art. `launchertest.py` has the menu page.
 - The Dual Playbook's standard features (0.65):
   - `bash tests/rewind/rewind.sh`: REWIND on the driver (`rw`, `back`, `step1`, `rwinfo`): every step back held against
     the state played at that frame, the pictures while rewinding against the pictures in play (WIDE VIEW's sides too), the
@@ -512,10 +624,11 @@ apt: clang lld llvm aapt zipalign apksigner dalvik-exchange openjdk-17-jdk-headl
     the only tap, the paused view at 40%, seven screen shapes. OUT has previews with nothing from the ROM; RENDERDIR has
     the real logo (game art).
   - `tests/cardsmalltest.py [OUT]`: the end card in SINGLE SCREEN (PanelGeom on a desktop JVM, the page at the box's
-    size), the tap back to the card with CLOSE, shutting the panel, the date beside the field and a signature kept at
-    every shape. OUT has the ROM's font.
-  - `tests/launchertest.py`: the launcher's and pause menu's rows and foot, SETTINGS > SYSTEM's rows and licence lines,
-    IMPORT SAVE's question.
+    size), the tap back to the card with SIGN AGAIN and CLOSE, shutting the panel and opening it again, the date beside the
+    field and a signature kept at every shape. OUT has the ROM's font, but for its `preview` pictures (nothing from the ROM:
+    safe to share).
+  - `tests/launchertest.py`: the launcher's and pause menu's rows and foot (SIGNED CARDS with and without cards since 0.67),
+    SETTINGS > SYSTEM's rows and licence lines, IMPORT SAVE's question.
   - `tests/buttonstest.py [OUT] [--old=ZIP]`: LINK BUTTONS' NORMAL against 0.64's page by default (its source zip beside
     the repo; the 0.47 zip it used is gone), then LARGE and LARGER. The title and Risky's talk at Dribble Fountain (its
     "game" dump) now give the quiet screen; that dump's tabs are compared with the game state set to play.

@@ -64,11 +64,12 @@ $(OBJDIR)/rajni.o: rajni.c ra.h
 	@mkdir -p $(OBJDIR)
 	$(CC) $(CFLAGS) -std=gnu99 -c rajni.c -o $@
 # SD_REWIND (0.65, rewind.c) and SD_CRASH (0.65, crashlog.c) turn on gbjni.c's REWIND and crash-report calls, as SD_RA
-# does RetroAchievements'; the recomp alpha builds gbjni.c without them.
-android: $(ROOT)/out/android/libgambatte.a $(RA_OBJS) $(RC_OBJS) gbjni.c gbcore.c wide.c extract.c rewind.c crashlog.c crashlog.h cxxrt.c ra.h jni.map
+# does RetroAchievements'; the recomp alpha builds gbjni.c without them. SD_GFX (0.68, gfxmap.inc) is the HD-2D effects' map:
+# benched in 0.70, so it's off the android line (put it back there with MainActivity.HD2D); the driver keeps it for tests/gfx.
+android:$(ROOT)/out/android/libgambatte.a $(RA_OBJS) $(RC_OBJS) gbjni.c gbcore.c wide.c gfxmap.inc extract.c rewind.c crashlog.c crashlog.h cxxrt.c ra.h jni.map
 	$(CC) $(CFLAGS) -DSD_RA -DSD_REWIND -DSD_CRASH -std=gnu99 -shared -nostdlib -fuse-ld=lld -Wl,--gc-sections -Wl,-soname,libshantaedual.so \
 	  -Wl,--version-script=jni.map -Wl,-z,max-page-size=16384 \
 	  gbjni.c gbcore.c wide.c extract.c rewind.c crashlog.c cxxrt.c $(RA_OBJS) $(RC_OBJS) $(ROOT)/out/android/libgambatte.a -L$(ROOT)/out/sysroot/usr/lib -lbuiltins -lm -llog -ldl -lc \
 	  -o $(ROOT)/out/android/libshantaedual.so
-host: $(ROOT)/out/host/libgambatte.a drive.c gbcore.c wide.c extract.c rewind.c
-	$(CXX) $(CFLAGS) -DSD_REWIND -x c drive.c gbcore.c wide.c extract.c rewind.c -x none $(ROOT)/out/host/libgambatte.a -lm -o $(ROOT)/out/host/drive
+host: $(ROOT)/out/host/libgambatte.a drive.c gbcore.c wide.c gfxmap.inc extract.c rewind.c
+	$(CXX) $(CFLAGS) -DSD_REWIND -DSD_GFX -DSD_GFX_CHECK -x c drive.c gbcore.c wide.c extract.c rewind.c -x none $(ROOT)/out/host/libgambatte.a -lm -o $(ROOT)/out/host/drive

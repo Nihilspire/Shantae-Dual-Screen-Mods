@@ -47,6 +47,7 @@ window.Native = { dual: function () { return true; }, running: function () { ret
   gbaMode: function () { return %s; }, equip: function (i) { mem[0xCA84] = i; return true; }, overlay: function () { return false; },
   ff: function (m) { if (m === 0) window.__ff = false; else if (m === 1) window.__ff = true; else if (m === 2) window.__ff = !window.__ff; return !!window.__ff; },
   input: function (s) { (window.__input = window.__input || []).push(s); },
+  panelFull: function () {}, saveCards: function (s) { window.__cards = s; }, signedCards: function () { return window.__cards || '[]'; },   // 0.67
   menu: function () {}, close: function () {} };
 """ % (base64.b64encode(rom).decode(), base64.b64encode(dump[:0x18000]).decode(), json.dumps(video(dump)), json.dumps(video(inv)) if inv else 'null',
        base64.b64encode(tiles[0x1000:0x1800]).decode(), base64.b64encode(rom[0xA5F00:0xA6500]).decode(),

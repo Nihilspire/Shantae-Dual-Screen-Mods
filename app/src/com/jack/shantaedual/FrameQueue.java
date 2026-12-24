@@ -14,6 +14,7 @@ final class FrameQueue {
     static final class Slot {
         final ByteBuffer pic;
         int w, h;
+        ByteBuffer pack; int packN;            // what each pixel is, for the HD-2D effects (0.68): packN bytes, 0 with them off
         Slot(int picBytes) { pic = ByteBuffer.allocateDirect(picBytes).order(ByteOrder.nativeOrder()); }
     }
 
@@ -25,11 +26,17 @@ final class FrameQueue {
     }
 
     /** px is w x h RGB565. When the queue is full the oldest picture goes. */
-    void put(ByteBuffer px, int w, int h) {
+    void put(ByteBuffer px, int w, int h) { put(px, w, h, null, 0); }
+    /** With the core's packet for the effects, n bytes (copied; 0: none). */
+    void put(ByteBuffer px, int w, int h, ByteBuffer pack, int n) {
         if (count == slots.length) { head = (head + 1) % slots.length; count--; }
         Slot s = slots[(head + count) % slots.length];
         px.clear(); px.limit(w * h * 2); s.pic.clear(); s.pic.put(px); px.clear(); s.pic.rewind();
-        s.w = w; s.h = h;
+        s.w = w; s.h = h; s.packN = n;
+        if (n > 0) {
+            if (s.pack == null || s.pack.capacity() < n) s.pack = ByteBuffer.allocateDirect(pack.capacity()).order(ByteOrder.nativeOrder());
+            pack.clear(); pack.limit(n); s.pack.clear(); s.pack.put(pack); pack.clear(); s.pack.rewind();
+        }
         count++;
     }
 

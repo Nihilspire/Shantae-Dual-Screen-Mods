@@ -3,8 +3,9 @@ Dual 0.35's standard), SETTINGS > SYSTEM's rows and licence lines, and IMPORT SA
  - launcher with no ROM: START GAME and SAVE STATES dim, the cursor on PICK ROM, the pad never stops on a dim row, a tap on one does
    nothing; with a ROM: CONTINUE (with a place), START GAME (asks LOSE CONTINUE'S PLACE? only when there's a place), SAVE STATES (dim
    with no slot saved), ACHIEVEMENTS (with a set), CHANGE ROM, SETTINGS, EXIT;
- - pause: RESUME, LINK SCREEN (LINK PANEL in SINGLE SCREEN; none while Link shows), SAVE STATES, ACHIEVEMENTS (with a set), SETTINGS,
-   RESET, QUIT TO TITLE;
+ - pause: RESUME, LINK SCREEN (LINK PANEL in SINGLE SCREEN; none while Link shows), SAVE STATES, ACHIEVEMENTS (with a set), SIGNED
+   CARDS (0.67, with an ending card signed), SETTINGS, RESET, QUIT TO TITLE;
+ - SETTINGS' rows; the launcher's has SIGNED CARDS before SYSTEM once there's one (its first page keeps the standard rows);
  - the foot: version, GAMBATTE (GPL V2), how the screens are used, on one line or two, inside the screen, under the list, at five sizes;
  - SYSTEM: CHANGE ROM / PICK ROM, IMPORT SAVE (launcher only: QUIT TO TITLE FIRST in play), EXPORT SAVE, the licence lines;
  - importAsk(): REPLACE SAVE AND STATES? with NO first; NO, B and a tap on NO cancel (Host.importCancel); YES confirms.
@@ -37,7 +38,7 @@ window.Host = { info: function(){ return JSON.stringify(__info); }, binds: funct
   quit: function(){ __calls.push(['quit']); }, reset: function(){ __calls.push(['reset']); },
   importSave: function(){ __calls.push(['importSave']); }, exportSave: function(){ __calls.push(['exportSave']); },
   importConfirm: function(){ __calls.push(['importConfirm']); }, importCancel: function(){ __calls.push(['importCancel']); },
-  raList: function(){ return JSON.stringify({ list: [] }); } };"""
+  raList: function(){ return JSON.stringify({ list: [] }); }, cards: function(){ return '[]'; } };"""
 
 with sync_playwright() as p:
     b = p.chromium.launch(args=['--allow-file-access-from-files'])
@@ -86,7 +87,8 @@ with sync_playwright() as p:
     # --- launcher with a ROM, a place to continue, a saved slot, a set
     for kw, want in (({}, ['CONTINUE', 'START GAME', 'SAVE STATES', 'CHANGE ROM', 'SETTINGS', 'EXIT']),
                      ({'auto': False}, ['START GAME', 'SAVE STATES', 'CHANGE ROM', 'SETTINGS', 'EXIT']),
-                     ({'ra': {'on': True, 'game': 'Shantae', 'unlocked': 1, 'total': 50}}, ['CONTINUE', 'START GAME', 'SAVE STATES', 'ACHIEVEMENTS', 'CHANGE ROM', 'SETTINGS', 'EXIT'])):
+                     ({'ra': {'on': True, 'game': 'Shantae', 'unlocked': 1, 'total': 50}}, ['CONTINUE', 'START GAME', 'SAVE STATES', 'ACHIEVEMENTS', 'CHANGE ROM', 'SETTINGS', 'EXIT']),
+                     ({'cards': 2}, ['CONTINUE', 'START GAME', 'SAVE STATES', 'CHANGE ROM', 'SETTINGS', 'EXIT'])):
         pg = open_page(base_info('launcher', **kw))
         r = rows(pg)
         ck(r == want, 'launcher %s: %s' % (kw or 'with a place', r))
@@ -109,13 +111,29 @@ with sync_playwright() as p:
     for kw, want in (({}, ['RESUME', 'SAVE STATES', 'SETTINGS', 'RESET', 'QUIT TO TITLE']),
                      ({'linkShown': False}, ['RESUME', 'LINK SCREEN', 'SAVE STATES', 'SETTINGS', 'RESET', 'QUIT TO TITLE']),
                      ({'linkShown': False, 'settings': {'layout': 'single'}}, ['RESUME', 'LINK PANEL', 'SAVE STATES', 'SETTINGS', 'RESET', 'QUIT TO TITLE']),
-                     ({'ra': {'on': True, 'game': 'Shantae', 'unlocked': 1, 'total': 50}}, ['RESUME', 'SAVE STATES', 'ACHIEVEMENTS', 'SETTINGS', 'RESET', 'QUIT TO TITLE'])):
+                     ({'ra': {'on': True, 'game': 'Shantae', 'unlocked': 1, 'total': 50}}, ['RESUME', 'SAVE STATES', 'ACHIEVEMENTS', 'SETTINGS', 'RESET', 'QUIT TO TITLE']),
+                     ({'cards': 0}, ['RESUME', 'SAVE STATES', 'SETTINGS', 'RESET', 'QUIT TO TITLE']),
+                     ({'cards': 1}, ['RESUME', 'SAVE STATES', 'SIGNED CARDS', 'SETTINGS', 'RESET', 'QUIT TO TITLE']),
+                     ({'cards': 3, 'linkShown': False, 'ra': {'on': True, 'game': 'Shantae', 'unlocked': 1, 'total': 50}},
+                      ['RESUME', 'LINK SCREEN', 'SAVE STATES', 'ACHIEVEMENTS', 'SIGNED CARDS', 'SETTINGS', 'RESET', 'QUIT TO TITLE'])):
         pg = open_page(base_info('pause', **kw))
         ck(rows(pg) == want, 'pause %s: %s' % (kw or '(Link showing)', rows(pg)))
         if 'LINK PANEL' in want or 'LINK SCREEN' in want:
             pg.evaluate('window.__calls = []'); walk(pg, want[1])
             ck(pg.evaluate('__calls') == [['showLink', True]], '%s shows Link: %s' % (want[1], pg.evaluate('__calls')))
         pg.close()
+
+    # --- SETTINGS' rows: SIGNED CARDS on the launcher once a card is signed (0.67), and all of them on the screen at 640x480
+    STD = ['DISPLAY', 'SCREENS', 'CONTROLS', 'SOUND', 'GAMEPLAY']
+    for mode in ('launcher', 'pause'):
+        for kw, more in (({}, []), ({'cards': 1}, ['SIGNED CARDS'] if mode == 'launcher' else []),
+                         ({'cards': 1, 'ra': {'on': True, 'game': 'Shantae', 'unlocked': 1, 'total': 50}}, ['RETROACHIEVEMENTS'] + (['SIGNED CARDS'] if mode == 'launcher' else []))):
+            pg = open_page(base_info(mode, **kw)); walk(pg, 'SETTINGS')
+            ck(rows(pg) == STD + more + ['SYSTEM', 'BACK'], 'SETTINGS (%s, %s): %s' % (mode, ', '.join(kw) or 'no cards', rows(pg)))
+            if 'SIGNED CARDS' in more:
+                walk(pg, 'SIGNED CARDS'); ck(pg.evaluate('__menu.page()') == 'cards', 'SIGNED CARDS opens its page'); pg.evaluate("pad('back')")
+                ck(pg.evaluate('__menu.page()') == 'settings' and label(pg) == 'SIGNED CARDS', 'B goes back to its row: %s, %s' % (pg.evaluate('__menu.page()'), label(pg)))
+            pg.close()
 
     # --- the foot at five sizes: inside the screen, under the list, one line where it fits
     for w, h in ((1920, 1080), (1080, 1920), (640, 480), (256, 240), (2400, 1080)):
@@ -169,6 +187,31 @@ with sync_playwright() as p:
     ck(pg.evaluate('__calls') == [['importConfirm']], 'a tap on YES confirms: %s' % pg.evaluate('__calls'))
     pg.close()
     ck(not errs, 'page errors %s' % errs)
+    # HD-2D EFFECTS (0.68): under PLAYTEST CODES, all off at first; not in the recomp alpha; why, when they can't run
+    FX = ['SUN RAYS', 'GLOW', 'DEPTH BLUR', 'LAYER DEPTH', 'COLOR + VIGNETTE']; KEYS = ['gfxRays', 'gfxGlow', 'gfxBlur', 'gfxDepth', 'gfxColor']
+    for w, h in ((640, 480), (1920, 1080), (480, 800), (320, 240)):
+        for mode in ('launcher', 'pause'):
+            i0 = base_info(mode, gfxOk=True, gfxCant=''); i0['settings']['devUnlock'] = True
+            pg = open_page(i0, w, h)
+            for r in ('SETTINGS', 'GAMEPLAY', 'PLAYTEST CODES', 'HD-2D EFFECTS'): walk(pg, r)
+            r = rows(pg); at = '%s %dx%d ' % (mode, w, h)
+            ck(pg.evaluate('__menu.page()') == 'gfx' and [q for q in r if q in FX] == FX, at + 'HD-2D EFFECTS has its five rows: %s' % r)
+            ck(('#RESUME TO SEE A CHANGE' in pg.evaluate('__menu.values()')) == (mode == 'pause'), at + 'the pause menu says when a change shows')
+            ck(pg.evaluate('__menu.cut()') == [], at + 'every line fits the list')
+            for n, k in zip(FX, KEYS):
+                walk(pg, n); on = pg.evaluate("__info.settings['%s']" % k); pg.evaluate("window.pad('ok')")
+                ck(on is True and pg.evaluate("__info.settings['%s']" % k) is False, at + n + ' goes on and off')
+            pg.close()
+    for cant, want in (('NEEDS ANDROID 10', 'ANDROID 10 OR NEWER'), ('eglSwapBuffers 12301', 'RESTART THE APP TO RETRY')):
+        i0 = base_info('pause', gfxOk=True, gfxCant=cant); i0['settings']['devUnlock'] = True; pg = open_page(i0)
+        for r in ('SETTINGS', 'GAMEPLAY', 'PLAYTEST CODES', 'HD-2D EFFECTS'): walk(pg, r)
+        ck('#' + want in pg.evaluate('__menu.values()') and pg.evaluate('__menu.cut()') == [], cant + ': the page says ' + want); pg.close()
+    i0 = base_info('pause', gfxOk=False); i0['settings']['devUnlock'] = True; pg = open_page(i0)
+    for r in ('SETTINGS', 'GAMEPLAY', 'PLAYTEST CODES'): walk(pg, r)
+    ck('HD-2D EFFECTS' not in rows(pg), 'benched since 0.70 (gfxOk false, as Shantae Dual itself sends now): no HD-2D EFFECTS row'); pg.close()
+    i0 = base_info('launcher', gfxOk=True); i0['settings'].update({k: True for k in KEYS}, devUnlock=True); pg = open_page(i0)
+    for k in ['up', 'up', 'down', 'down', 'left', 'right', 'left', 'right', 'back', 'ok']: pg.evaluate("window.pad('%s')" % k)
+    ck(pg.evaluate("[__info.settings.devUnlock].concat(%s.map(function(k){return __info.settings[k];}))" % json.dumps(KEYS)) == [False] * 6, 'hiding the codes turns the effects off'); pg.close()
     b.close()
 print('RESULT', 'PASS' if not fails else 'FAIL %d: ' % len(fails) + '; '.join(fails))
 sys.exit(1 if fails else 0)

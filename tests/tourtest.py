@@ -48,7 +48,7 @@ def check(where, ok, what=''):
 SHAPES = [('4x3', 640, 480), ('16x9', 960, 540), ('portrait', 540, 960), ('wide', 1200, 400), ('square', 600, 600)]
 
 # ------------------------------------------------------------------ the launcher
-def menu_init(mode='launcher', rom=None, auto=True, ra=None, how='hinge', seen=False, size=None, saved=True):
+def menu_init(mode='launcher', rom=None, auto=True, ra=None, how='hinge', seen=False, size=None, saved=True, cards=0):
     rom = rom if rom is not None else {'present': True, 'ok': True, 'crc': 'e994b59b'}
     screens = {'how': how} if how else {}
     if size: screens.update({'size': size, 'model': 'RETROID POCKET'})
@@ -57,13 +57,13 @@ try { %s } catch (e) {}
 var S = {aspect:'square',bezels:true,integer:false,color:'lcd',touch:'auto',padOpacity:70,split:'auto',swap:false,side:false,useExternal:true,
   layout:'second',linkButtons:100,skipLauncher:false,audio:true,gbaMode:true,overclock:true,music:false};
 window.__calls = [];
-window.Host = { info: function () { var o = {version:'0.62', mode:%s, rom:%s, auto:%s, settings:S, screens:%s, linkShown:true,
+window.Host = { info: function () { var o = {version:'0.62', mode:%s, rom:%s, auto:%s, settings:S, screens:%s, linkShown:true, cards:%d,
     slots:[{n:1,time:%s},{n:2,time:0},{n:3,time:0},{n:4,time:0}]}; var ra = %s; if (ra) o.ra = ra; return JSON.stringify(o); },
   font: function () { return ''; }, thumb: function () { return ''; }, set: function (k, v) { S[k] = v === 'true' ? true : v === 'false' ? false : v; },
   binds: function () { return '[]'; }, rebind: function () {}, resume: function () { __calls.push('resume'); }, start: function (c) { __calls.push('start ' + c); },
   quit: function () {}, reset: function () {}, showLink: function () {}, titleMusic: function () { return false; }, dev: function () { return ''; },
   pickRom: function () { __calls.push('pickRom'); }, save: function () { return true; }, load: function () { __calls.push('load'); return true; },
-  exit: function () { __calls.push('exit'); }, raList: function () { return 'null'; } };
+  exit: function () { __calls.push('exit'); }, raList: function () { return 'null'; }, cards: function () { return '[]'; } };
 (function () {   // the words drawn since the sky was last painted (a new frame): [text, x, y, scale, colour]
   window.__texts = [];
   var di = CanvasRenderingContext2D.prototype.drawImage;
@@ -78,7 +78,7 @@ window.Host = { info: function () { var o = {version:'0.62', mode:%s, rom:%s, au
 })();
 """ % ("localStorage.setItem('sd.menuTour', '1');" if seen else   # unseen at the first load only: a reload keeps what the page did
        "if (!sessionStorage.getItem('tt.first')) { localStorage.removeItem('sd.menuTour'); sessionStorage.setItem('tt.first', '1'); }",
-       json.dumps(mode), json.dumps(rom), 'true' if auto else 'false', json.dumps(screens),
+       json.dumps(mode), json.dumps(rom), 'true' if auto else 'false', json.dumps(screens), cards,
        'Date.now()-3600e3' if saved else '0', json.dumps(ra))
 
 RA_SET = {'on': True, 'user': 'TESTER', 'points': 10, 'game': 'Shantae', 'unlocked': 2, 'total': 30}
@@ -86,7 +86,9 @@ RA_SET = {'on': True, 'user': 'TESTER', 'points': 10, 'game': 'Shantae', 'unlock
 CASES = [('rom_auto', {}), ('rom_noauto', {'auto': False}), ('norom', {'rom': {'present': False}, 'auto': False}),
          ('unknown', {'rom': {'present': True, 'ok': False, 'crc': '12345678'}}), ('raset', {'ra': RA_SET}),
          ('raset_noauto', {'ra': RA_SET, 'auto': False}), ('nohow', {'how': None}), ('size', {'size': '1920X1080'}),
-         ('nosaves', {'saved': False}), ('raset_nosaves', {'ra': RA_SET, 'auto': False, 'saved': False})]
+         ('nosaves', {'saved': False}), ('raset_nosaves', {'ra': RA_SET, 'auto': False, 'saved': False}),
+         # 0.67: with ending cards signed, the SETTINGS step says where they are (its longest words)
+         ('cards', {'cards': 2}), ('raset_cards', {'ra': RA_SET, 'cards': 1})]
 # 0.65: the standard rows (Dual Playbook 05 "Launcher and pause"); 0.62-0.64 had NEW GAME, START, LOAD STATE and SELECT ROM
 ROW_STEPS = {'CONTINUE', 'START GAME', 'SAVE STATES', 'PICK ROM', 'CHANGE ROM', 'ACHIEVEMENTS', 'SETTINGS'}
 
@@ -134,6 +136,8 @@ def menu_fit(b, case, kw, shape, vw, vh):
             else:
                 check(w2 + ' cursor on its row', t['label'] == c['title'], t['label'])
         if c['title'] in ('NEEDS YOUR ROM', 'UNKNOWN ROM', 'YOUR ROM'): check(w2 + ' frames the ROM line', r is not None and r[1] < 90, json.dumps(r))
+        if c['title'] == 'SETTINGS':
+            check(w2 + ' names SIGNED CARDS when there is one', ('SIGNED CARDS' in c['text']) == bool(kw.get('cards')), c['text'])
         if c['title'] == 'THE FOOT': check(w2 + ' frames the foot', r is not None and r[1] + r[3] >= H - 14, json.dumps(r))
         txt = [s[0] for s in pg.evaluate('__texts')]
         check(w2 + ' title, n/N and buttons drawn', c['title'] in txt and ('%d/%d' % (i + 1, n)) in txt

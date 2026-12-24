@@ -49,7 +49,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.zip.CRC32;
 
 public class MainActivity extends Activity {
-    static final String VERSION = "0.66";
+    static final String VERSION = "0.70";
     static final String ALPHA = "0.1-alpha";   // the recomp build's own number (tools/build_recomp_apk.sh)
     static String version() { return Native.backend() == 1 ? ALPHA : VERSION; }
     static final int PICK_ROM = 1;
@@ -66,6 +66,8 @@ public class MainActivity extends Activity {
     DualLayout root;
     FrameLayout gamePane, linkPane;
     GameView game;
+    LookView look;              // SCREEN LOOK (0.70): made the first time one is on
+    private boolean lookFailed;
     TouchPadView pad;
     WebView menu, link;
     WebView v3d;                // playtest 3D view (assets/view3d), made the first time it is switched on
@@ -129,7 +131,7 @@ public class MainActivity extends Activity {
         noFocusFrame(game);
         pad = new TouchPadView(this);
         pad.gfx = gfx;
-        pad.listener = new TouchPadView.Listener() { public void onMenu() { openMenu(); } };
+        pad.listener = new TouchPadView.Listener() { public void onMenu() { stepBack(); } };
         menu = web("file:///android_asset/menu/index.html", new Host(), "Host");
         link = web("file:///android_asset/link/index.html", new LinkBridge(), "Native");
         gamePane.addView(game, new FrameLayout.LayoutParams(-1, -1));
@@ -301,6 +303,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (look != null) look.onResume();
         CrashReport.step(CrashReport.FG);
         resumed = true;
         immersive();
@@ -311,6 +314,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        if (look != null) look.onPause();
         CrashReport.step(CrashReport.BG);
         resumed = false;
         letGo();                                   // a key's up may never come
@@ -325,6 +329,7 @@ public class MainActivity extends Activity {
         if (presentation != null) presentation.dismiss();
         if (titleMusic != null) { titleMusic.release(); titleMusic = null; }
         emu.quit();
+        game.effects(0);
         super.onDestroy();
     }
 
@@ -374,7 +379,8 @@ public class MainActivity extends Activity {
     void openMenu() {
         if (menuOpen) return;
         CrashReport.step("pause menu opened");
-        setPanel(false, false);     // the panel is above the menu
+        dropFull();                 // the end card's signing field is above the menu (0.67), and so is the panel
+        setPanel(false, false);
         letGo();                    // 0.65: nothing stays held (REWIND, the COMBO KEY) under the menu
         emu.setPaused(true);
         menuOpen = true;
@@ -409,20 +415,70 @@ public class MainActivity extends Activity {
     volatile boolean panelCompact;
 
     void setPanelCompact(boolean on) {
-        boolean v = on && singleScreen();
-        if (panelCompact == v) return;
+        boolean v = on && singleScreen() && panelOpen;
+        if (panelCompact == v && !panelFull) return;
         panelCompact = v;
+        panelFull = false;                         // SAVE on the signing field: from the whole screen to the box in one step (0.67)
         CrashReport.step("end card " + (v ? "small (signed)" : "full size"));
-        if (root != null) root.requestLayout();
+        syncPanel();
+        root.requestLayout();
+    }
+
+    /** 0.67 (Dual Playbook 05 "Tap to sign: the field fills the screen", after Portrait of Ruin Dual 0.57-0.59): while the end
+     *  card's signing field is open the Link page has the whole of the screen it's on (DualLayout), in every layout; the game
+     *  and the credits run on under it. The page asks (link.js setFull). Its flag is set on a second display too, where the page
+     *  already fills the screen, so that Back folds the field there as well. */
+    volatile boolean panelFull;
+
+    void setPanelFull(boolean on) {
+        if (on && !started) return;                // the launcher: a card kept past its ending is signed in the page's own place, beside the menu
+        if (on && (menuOpen || !linkVisibleSomewhere())) { evalLink("window.onPadShut&&onPadShut()"); return; }   // the menu or a shut panel came first
+        if (panelFull == on) return;
+        panelFull = on;
+        CrashReport.step("end card's signing field " + (on ? "open" : "shut"));
+        if (on && singleScreen()) {                // tapped while the panel was still sliding in
+            if (panelAnim != null) { panelAnim.cancel(); panelAnim = null; }
+            panelT = 1;
+        }
+        syncPanel();
+        root.requestLayout();
+    }
+
+    /** The app folds the signing field: the page shows the card again, the ink kept (link.js onPadShut). */
+    void dropFull() {
+        if (!panelFull) return;
+        panelFull = false;
+        CrashReport.step("end card's signing field folded by the app");
+        syncPanel();
+        root.requestLayout();
+        evalLink("window.onPadShut&&onPadShut()");
+    }
+
+    /** From DualLayout, after a layout pass: the screen the signing field was on has gone (a display unplugged, a Duo no longer
+     *  spanned). Posted, as it asks for another pass. */
+    final Runnable foldGone = new Runnable() { public void run() { if (panelFull && !linkVisibleSomewhere()) dropFull(); } };
+
+    /** Back, PAUSE MENU, SELECT + START and the touch pad's menu circle in play, one step a press (0.67, the playbook's): the
+     *  signing field folds, then Link over the game goes, then the panel shuts, then the pause menu opens. */
+    void stepBack() {
+        if (panelFull) dropFull();
+        else if (linkOverlay) { linkOverlay = false; root.requestLayout(); setHud(); }
+        else if (panelOpen) setPanel(false, true);
+        else openMenu();
     }
 
     void setPanel(boolean open, boolean animate) {
-        if (open && (!singleScreen() || !started || menuOpen)) return;
-        if (!open && panelCompact) {               // shutting the small card's panel shuts the card
-            panelCompact = false;
-            if (root != null) root.requestLayout();
-            evalLink("window.onPanelShut&&onPanelShut()");
+        if (open && (!singleScreen() || !started || menuOpen || panelFull)) return;
+        if (!open && (panelCompact || panelFull && singleScreen())) {   // the small card's box, or the signing field: gone at once, no slide
+            boolean box = panelCompact;
+            panelCompact = panelFull = false;
+            animate = false;
+            root.requestLayout();
+            if (box) evalLink("window.onPanelShut&&onPanelShut()");      // shutting the small card's panel shuts the card
         }
+        // 0.67: the page hears of each change. Shut, the signing field folds with the ink kept; opened again during the ending, a
+        // card that was closed is back
+        if (panelOpen != open) evalLink("window.onPanel&&onPanel(" + open + ")");
         panelOpen = open;
         setHud();
         if (panelAnim != null) { panelAnim.cancel(); panelAnim = null; }
@@ -450,7 +506,7 @@ public class MainActivity extends Activity {
         linkPane.setTranslationX(pw * (1 - panelT));
         panelArrow.setTranslationX(-pw * panelT);
         panelArrow.setOpen(panelT);
-        int vis = started && !menuOpen ? View.VISIBLE : View.GONE;
+        int vis = started && !menuOpen && !panelFull ? View.VISIBLE : View.GONE;
         if (panelArrow.getVisibility() != vis) panelArrow.setVisibility(vis);
     }
 
@@ -510,6 +566,8 @@ public class MainActivity extends Activity {
         game.showStats = prefs.getBoolean("stats", false);
         loadCodes();
         apply3d();
+        applyEffects();
+        applyLook();
         pad.opacity = prefs.getInt("padOpacity", 70);
         updatePadVisibility();
         root.requestLayout();
@@ -523,7 +581,7 @@ public class MainActivity extends Activity {
         if (on && v3d == null) {
             v3d = web("file:///android_asset/view3d/index.html", new View3dBridge(), "V3");
             v3d.setBackgroundColor(0);
-            gamePane.addView(v3d, 1, new FrameLayout.LayoutParams(-1, -1));
+            gamePane.addView(v3d, gamePane.indexOfChild(game) + 1, new FrameLayout.LayoutParams(-1, -1));      // the look's view may be under the game's
         }
         if (on && !v3dOn) frame3d = "";
         v3dOn = on;
@@ -532,6 +590,70 @@ public class MainActivity extends Activity {
             v3d.setVisibility(on ? View.VISIBLE : View.GONE);
             if (on) v3d.onResume(); else v3d.onPause();
         }
+    }
+
+    /** SCREEN LOOK (0.70, SETTINGS > DISPLAY; Dual Playbook 05): "off", "lcd", "crt" (curved) or "crtflat", over the game, the menus and
+     *  the Link screen together. The pages' is in assets/link/screen.js. Off, the game is drawn as it always was; a device that can't
+     *  draw a look gets that too. */
+    String screenSet() { return prefs.getString("screen", "off"); }
+    private void applyLook() {
+        int kind = lookFailed ? 0 : ScreenLook.kindOf(screenSet());
+        if (kind != 0 && look == null) {
+            try {
+                look = new LookView(this, new Runnable() { public void run() { lookFailed = true; applyLook(); } });
+                gamePane.addView(look, 0, new FrameLayout.LayoutParams(-1, -1));
+            } catch (RuntimeException e) { look = null; lookFailed = true; return; }
+        }
+        if (look == null) return;
+        look.look.kind = kind;
+        look.look.stretch = game.aspect.equals("stretch");
+        look.look.integer = game.integer;
+        game.setLook(kind != 0 ? look : null);
+        int v = kind != 0 ? View.VISIBLE : View.GONE;
+        if (look.getVisibility() != v) look.setVisibility(v);
+        if (kind != 0) look.requestRender();
+    }
+
+    /** HD-2D EFFECTS are benched since 0.70 (the user, Dec 24 2026: "Let's bench the HD-2D"): no menu row, no thread, no map made in
+     *  the core, and a switch left on by 0.68 or 0.69 does nothing. Their code stays parked (Gfx, GfxRenderer, native/gfxmap.inc,
+     *  menu.js's 'gfx' page, tests/gfx). To take them up again: true here, -DSD_GFX back on native/Makefile's android line, and a way for
+     *  them and SCREEN LOOK to be on together (GameView.post gives a look the plain picture). */
+    static final boolean HD2D = false;
+    // HD-2D EFFECTS (0.68; Dual Playbook 05, from Secret of Mana Dual 0.59), under PLAYTEST CODES: each its own switch, all off
+    // at first, and off while the codes are hidden or the 3D VIEW draws over the picture
+    static final String[] GFX_KEYS = { "gfxRays", "gfxGlow", "gfxBlur", "gfxDepth", "gfxColor" };
+    static final int[] GFX_BITS = { GfxRenderer.RAYS, GfxRenderer.GLOW, GfxRenderer.BLUR, GfxRenderer.DEPTH, GfxRenderer.COLOR };
+    volatile boolean gfxWant;              // an effect is on: the frame loop has the core tell what each pixel is
+    private Boolean gfxOk;
+    private int gfxAsked;
+    /** They need gfxmap.inc, which the recomp alpha's library hasn't (as rewindAvailable). Asked once, before the first use. */
+    boolean gfxAvailable() {
+        if (!HD2D) return false;
+        if (gfxOk == null) {
+            boolean ok;
+            try { Native.gfxSet(false); ok = true; } catch (Throwable t) { ok = false; }
+            gfxOk = ok;
+        }
+        return gfxOk;
+    }
+    void applyEffects() {
+        if (!gfxAvailable()) return;
+        int bits = 0;
+        if (prefs.getBoolean("devUnlock", false) && !v3dOn && game.fxCant.isEmpty())
+            for (int i = 0; i < GFX_KEYS.length; i++) if (prefs.getBoolean(GFX_KEYS[i], false)) bits |= GFX_BITS[i];
+        game.effects(bits);
+        if (bits == gfxAsked) return;
+        if ((bits != 0) != (gfxAsked != 0)) CrashReport.step("HD-2D effects " + (bits != 0 ? "on" : "off"));
+        gfxAsked = bits;
+        gfxWant = bits != 0;
+    }
+    /** GameView, any thread: the effects ended by themselves. */
+    void effectsFailed(final String why) {
+        ui.post(new Runnable() { public void run() {
+            CrashReport.step("HD-2D effects stopped: " + why);
+            applyEffects();
+            if (menuOpen) evalMenu("window.refresh&&refresh()");
+        } });
     }
 
     /** Touch pad AUTO (0.65, Dual Playbook 05 "Touch pad", as River King Dual 0.23): shown only while no controller is
@@ -768,15 +890,14 @@ public class MainActivity extends Activity {
             else if (f == Keymap.LEFT) nav = "left"; else if (f == Keymap.RIGHT) nav = "right";
             else if (f == Keymap.A || f == Keymap.START || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_DPAD_CENTER) nav = "ok";
             else if (f == Keymap.B || f == Keymap.MENU || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) nav = "back";
+            // 0.67: held, A and B count once (a held Back folded the card's field, shut the panel, then opened and left this
+            // menu; a held A answered SURE? by itself). A direction goes on
+            if (nav != null && e.getRepeatCount() > 0 && (nav.equals("ok") || nav.equals("back"))) return true;
             if (nav != null) { evalMenu("window.pad&&pad('" + nav + "')"); return true; }
             return code == KeyEvent.KEYCODE_BACK || super.dispatchKeyEvent(e);
         }
-        if (linkOverlay && (code == KeyEvent.KEYCODE_BACK || f == Keymap.MENU)) {
-            if (down) { linkOverlay = false; root.requestLayout(); setHud(); }
-            return true;
-        }
-        if (code == KeyEvent.KEYCODE_BACK) {   // never bound: the panel first, then the menu
-            if (down) { if (panelOpen) setPanel(false, true); else openMenu(); }
+        if (code == KeyEvent.KEYCODE_BACK) {   // never bound: one step a press (stepBack), so a held one takes one
+            if (down && e.getRepeatCount() == 0) stepBack();
             return true;
         }
         if (f < 0) return super.dispatchKeyEvent(e);
@@ -820,7 +941,7 @@ public class MainActivity extends Activity {
         if (t - shotAt[f] < 250) return;
         shotAt[f] = t;
         switch (f) {
-            case Keymap.MENU: openMenu(); break;
+            case Keymap.MENU: stepBack(); break;
             case Keymap.PANEL: setPanel(!panelOpen, true); break;
             case Keymap.FAST: toggleFast(); break;
             case Keymap.SAVE: quickSave(); break;
@@ -1005,16 +1126,6 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ ROM picking
 
     /** A picked file is Shantae: the title in its header (Gb.isShantae). Its CRC may differ (the launcher says UNKNOWN ROM). */
-    static boolean isThisGame(File f) {
-        try {
-            byte[] b = new byte[0x150];
-            java.io.FileInputStream in = new java.io.FileInputStream(f);
-            int n = 0, r;
-            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
-            in.close();
-            return n == b.length && Gb.isShantae(b);
-        } catch (Exception e) { return false; }
-    }
 
     /** The picked file's own name (OpenableColumns), not the picker's id (Wario Land 2 Dual 0.18 kept "msf:73883" from
      *  some pickers). */
@@ -1176,7 +1287,7 @@ public class MainActivity extends Activity {
             if (total < 0x8000 || total > 0x800000) { tmp.delete(); evalMenu("window.toast&&toast('NOT A GAME BOY ROM')"); return; }
             // 0.65 (Dual Playbook 02 "A wrong ROM never replaces a good one", after Mario 2 Dual): a file that isn't Shantae
             // (its header's title) is refused and the ROM in use stays; 0.1-0.64 put it in and the launcher said UNKNOWN ROM
-            if (!isThisGame(tmp)) { tmp.delete(); evalMenu("window.toast&&toast('NOT SHANTAE (USA)')"); evalMenu("window.refresh&&refresh()"); return; }
+            if (!Gb.isThisGame(tmp)) { tmp.delete(); evalMenu("window.toast&&toast('NOT SHANTAE (USA)')"); evalMenu("window.refresh&&refresh()"); return; }
             tmp.renameTo(romFile);
             CrashReport.step("ROM picked: " + total + " bytes");
             String name = displayName(u);
@@ -1190,6 +1301,53 @@ public class MainActivity extends Activity {
             evalMenu("window.toast&&toast('COULD NOT READ FILE')");
         }
         evalMenu("window.refresh&&refresh()");
+    }
+
+    // ------------------------------------------------------------------ the signed end cards (0.67, Portrait of Ruin Dual 0.54's)
+    // The Link page keeps them (its own storage, sd.hall) and hands them over ready to draw, at each SAVE and as it starts
+    // (LinkBridge.saveCards); the menus' SIGNED CARDS page draws them (Host.cards). One file, files/cards.json.
+    private final Object cardsLock = new Object();
+    private String cardsJson;                  // null until read
+    private int cardsCount;
+
+    String cards() {
+        synchronized (cardsLock) {
+            if (cardsJson == null) {
+                String t = "[]";
+                File f = new File(getFilesDir(), "cards.json");
+                if (f.exists()) try {
+                    byte[] b = new byte[(int) f.length()];
+                    java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f));
+                    try { in.readFully(b); } finally { in.close(); }
+                    t = new String(b, "UTF-8");
+                } catch (Exception e) { CrashReport.step("signed cards not read", e); }
+                takeCards(t);
+            }
+            return cardsJson;
+        }
+    }
+    int cardCount() { synchronized (cardsLock) { cards(); return cardsCount; } }
+    /** Takes a list of cards; anything else counts as none. */
+    private void takeCards(String t) {
+        try { cardsCount = new JSONArray(t).length(); cardsJson = t; }
+        catch (Exception e) { cardsCount = 0; cardsJson = "[]"; }
+    }
+    /** The page's list, whole. A write that fails leaves the old file and shows the new list until the app closes; the page
+     *  hands it over again at its next start. */
+    void keepCards(String t) {
+        synchronized (cardsLock) {
+            if (t == null || t.equals(cards())) return;
+            try { new JSONArray(t); } catch (Exception e) { return; }
+            takeCards(t);
+            File f = new File(getFilesDir(), "cards.json"), tmp = new File(getFilesDir(), "cards.json.tmp");
+            try {
+                FileOutputStream o = new FileOutputStream(tmp);
+                try { o.write(t.getBytes("UTF-8")); } finally { o.close(); }
+                if (!tmp.renameTo(f)) throw new java.io.IOException("not renamed");
+                CrashReport.step("signed cards kept: " + cardsCount);
+            } catch (Exception e) { tmp.delete(); CrashReport.step("signed cards not written", e); }
+        }
+        evalMenu("window.refresh&&refresh()");     // the first one brings the menus' SIGNED CARDS row
     }
 
     // ------------------------------------------------------------------ bridges
@@ -1218,6 +1376,7 @@ public class MainActivity extends Activity {
                 s.put("rc_whip", prefs.getString("rc_whip", "1"));
                 s.put("rc_text_speed", prefs.getString("rc_text_speed", "10"));
                 s.put("integer", prefs.getBoolean("integer", false));
+                s.put("screen", screenSet());
                 s.put("touch", prefs.getString("touch", "auto"));
                 s.put("rewind", prefs.getBoolean("rewind", true));
                 s.put("padOpacity", prefs.getInt("padOpacity", 70));
@@ -1242,6 +1401,9 @@ public class MainActivity extends Activity {
                 s.put("codeGems", prefs.getBoolean("codeGems", false));
                 s.put("view3d", prefs.getBoolean("view3d", false));
                 s.put("cam3d", prefs.getString("cam3d", "FLAT"));
+                if (HD2D) for (String k : GFX_KEYS) s.put(k, prefs.getBoolean(k, false));
+                o.put("gfxOk", gfxAvailable());                             // HD-2D EFFECTS (0.68): benched in 0.70, so no row; never in the recomp alpha
+                o.put("gfxCant", game == null ? "" : game.fxCant);
                 o.put("settings", s);
                 o.put("devUsed", devUsed);
                 o.put("screens", root.describe());
@@ -1255,6 +1417,7 @@ public class MainActivity extends Activity {
                     slots.put(sl);
                 }
                 o.put("slots", slots);
+                o.put("cards", cardCount());                              // SIGNED CARDS' row (0.67)
                 if (ra != null) o.put("ra", raJson());                    // 0.61; none in the recomp alpha
                 return o.toString();
             } catch (Exception e) { return "{}"; }
@@ -1295,6 +1458,9 @@ public class MainActivity extends Activity {
             return ok[0];
         }
         @JavascriptInterface public String thumb(int slot) { return slotThumb(slot); }
+        /** SIGNED CARDS (0.67): the Link page's list, the newest first: [{at, date, clock, dev, rows: [[label, value, tone]...],
+         *  s: strokes, or png: the picture a card signed before 0.67 has}]. */
+        @JavascriptInterface public String cards() { return MainActivity.this.cards(); }
         @JavascriptInterface public void quit() { ui.post(new Runnable() { public void run() { quitToLauncher(); } }); }
         // IMPORT SAVE / EXPORT SAVE (0.65): not in the recomp alpha, whose menu hides the rows (info.recomp)
         @JavascriptInterface public void importSave() { ui.post(new Runnable() { public void run() { if (!importing) pickImport(); } }); }
@@ -1315,6 +1481,7 @@ public class MainActivity extends Activity {
                 if (k.equals("rewind")) rewindApply();       // 0.65: off frees the history, on the emulation thread
                 if (k.equals("useExternal") || k.equals("layout")) updatePresentation();
                 if (k.equals("layout")) setPanel(false, false);
+                if (k.equals("screen")) { CrashReport.step("screen look " + v); evalLink("window.onScreen&&onScreen(" + JSONObject.quote(v) + ")"); }      // 0.70
                 if (k.equals("linkButtons")) link.evaluateJavascript("window.onLayout && onLayout()", null);   // the page lays itself out again
                 applySettings();
                 setHud();
@@ -1377,6 +1544,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean panelOn() { return singleScreen(); }
         /** SCREENS > LINK BUTTONS (0.48): the page's tabs, gear, dance rows and small buttons at 100, 150 or 200%. */
         @JavascriptInterface public int buttons() { return prefs.getInt("linkButtons", 100); }
+        /** DISPLAY > SCREEN LOOK, as the page loads; a change comes through onScreen (0.70). */
+        @JavascriptInterface public String screen() { return screenSet(); }
         @JavascriptInterface public void panel(final boolean open) {
             ui.post(new Runnable() { public void run() { setPanel(open, true); } });
         }
@@ -1384,6 +1553,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void panelCompact(final boolean on) {
             ui.post(new Runnable() { public void run() { setPanelCompact(on); } });
         }
+        /** 0.67: the end card's signing field is open (true): the page wants the whole of the screen it's on until it shuts. */
+        @JavascriptInterface public void panelFull(final boolean on) {
+            ui.post(new Runnable() { public void run() { setPanelFull(on); } });
+        }
+        /** 0.67: the signed cards for the menus, and the ones the app already has. */
+        @JavascriptInterface public void saveCards(String json) { keepCards(json); }
+        @JavascriptInterface public String signedCards() { return cards(); }
         @JavascriptInterface public void close() {
             ui.post(new Runnable() { public void run() { linkOverlay = false; root.requestLayout(); setHud(); } });
         }
@@ -1632,6 +1808,7 @@ public class MainActivity extends Activity {
                     viewW = game.wantW; viewH = game.wantH;
                     Native.view(viewW, viewH);
                 }
+                if (gfxWant != gfxPacks) { gfxPacks = gfxWant; Native.gfxSet(gfxPacks); }     // HD-2D EFFECTS (0.68)
                 // REWIND: while fast, a state every third frame, so a refresh's three frames take one
                 if (fast != rwFast && rewindAvailable()) { rwFast = fast; Native.rewindEvery(fast ? 3 : 1); }
                 for (int i = 0; i < runs; i++) {
@@ -1653,9 +1830,9 @@ public class MainActivity extends Activity {
                     boolean selPress = sel && !selHeld && Native.peek(Gb.GAME_STATE) == 2;
                     if (selPress) evalLink("window.onSelect&&onSelect()");
                     selHeld = sel;
-                    // SELECT+START opens the pause menu (the game itself has no use for the pair)
+                    // SELECT+START opens the pause menu, as Back does: a step a press (the game itself has no use for the pair)
                     if ((held & (Gb.SELECT | Gb.START)) == (Gb.SELECT | Gb.START)) {
-                        if (!comboHeld) { comboHeld = true; ui.post(new Runnable() { public void run() { openMenu(); } }); }
+                        if (!comboHeld) { comboHeld = true; ui.post(new Runnable() { public void run() { if (!menuOpen) stepBack(); } }); }
                         held &= ~(Gb.SELECT | Gb.START);
                     } else if ((held & (Gb.SELECT | Gb.START)) == 0) comboHeld = false;
                     if (comboHeld) held &= ~(Gb.SELECT | Gb.START);
@@ -1677,6 +1854,8 @@ public class MainActivity extends Activity {
                 if (now - statT >= 1000000000L) {
                     stats = String.format("%.1f FPS  %.0f HZ  AUD %d%%", statFrames * 1e9 / (now - statT), hz,
                             audio != null ? (int) (audio.fill * 100) : 0);
+                    float gm = game.effectsMs();                // the effects' own time a picture, on their own thread (0.68)
+                    if (gm >= 0) stats += String.format("  GFX %.1f", gm);
                     statFrames = 0; statT = now;
                     if (game.showStats) game.postInvalidate();
                 }
@@ -1691,8 +1870,10 @@ public class MainActivity extends Activity {
                 CrashReport.step("first picture " + w + " x " + h + " in a " + game.getWidth() + " x " + game.getHeight() + " view");
             }
             fw = w; fh = h;
-            game.post(px, w, h);
+            game.post(px, w, h, gfxPack, gfxPacks ? Native.gfxPack(gfxPack) : 0);
         }
+        private final ByteBuffer gfxPack = HD2D ? ByteBuffer.allocateDirect(Gfx.PACK_BYTES).order(ByteOrder.nativeOrder()) : null;   // the last picture's packet (0.68)
+        private boolean gfxPacks;
 
         /** The 3D view's frame: room/camera/Shantae RAM (view3d.js poll()) and the video snapshot, taken as the picture
          *  just drawn ends (before the game's vblank work changes scroll, sprites or VRAM). */

@@ -342,7 +342,9 @@ public class RaJniTest {
                 "list: TEST 600 FRAMES almost there (" + desc(a4) + ")");
         saveList("list_almost.json");
 
-        // 6. Offline: TEST 600 FRAMES unlocks with the server gone; the card at once, Offline, then Back online
+        // 6. Offline: TEST 600 FRAMES unlocks with the server gone; the card at once, Offline, then Back online. RA's second warning entry
+        // (360 frames) goes through first: on a busy PC it was still being sent, and its two failed tries brought Offline before this one's (0.70)
+        until(() -> counted(1, "\"r\": \"awardachievement\"", "\"a\": \"101000002\"", "\"answer\": 200"), 10000, 0);
         sw("offline", true);
         check(until(() -> hasCard("ACHIEVEMENT UNLOCKED", "TEST 600 FRAMES"), 20000, 10), "unlock card offline: TEST 600 FRAMES");
         check(pic("b_90004.png").equals(cardOf("TEST 600 FRAMES")[3]), "its card shows its badge, kept (offline: nothing fetched)");

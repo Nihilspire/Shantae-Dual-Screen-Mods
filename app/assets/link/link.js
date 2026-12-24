@@ -8,6 +8,9 @@
   var N = window.Native || null;
   var DUAL = !!(N && N.dual);
   var RA = !!(N && N.ra);                    // Shantae Link: the game runs in RetroArch (linkapp/ra.js builds Native)
+  var LOOK = window.SdScreen || null, plain = false;   // SCREEN LOOK (0.70, screen.js): Shantae Dual's setting (Shantae Link has none, so it stays off there); plain: what was just drawn goes without it
+  if (LOOK && N && N.screen) LOOK.set(N.screen());
+  window.onScreen = function (v) { if (LOOK) { LOOK.set(v); draw(); } };      // the setting changed, in the pause menu or the launcher
   var cv = document.getElementById('c'), ctx = cv.getContext('2d');
   var W = 256, H = 240, layout = {}, tabs = [], tab = 'status', buttons = [];
   var st = null, tickN = 0, signs = null;
@@ -202,7 +205,7 @@
   // that much taller with the gear, the note and FF as cells in it, the dance list's rows taller (over the whole page,
   // dragged when they don't all fit), PROGRESS's views taller, and lets a small button take a tap just outside it.
   // BIG 1 (NORMAL) draws as before. Dual answers N.buttons() (percent); elsewhere the page's own 'sd.buttons'.
-  var BIG = 1;
+  var BIG = 1, DP = 1;                                     // DP (0.67): page pixels in a dp, for the signing field's buttons and pen
   function readBig() {
     var v = 100;
     try { v = +(DUAL && N.buttons ? N.buttons() : load('sd.buttons', 100)); } catch (e) {}
@@ -216,12 +219,14 @@
     if (inPanel) {                                           // SINGLE SCREEN's panel: whole screen pixels per page pixel, so the font stays even
       var d = window.devicePixelRatio || 1, pw = Math.round(innerWidth * d), ph = Math.round(innerHeight * d);
       var n = Math.max(1, Math.min(Math.floor(ph / 240), Math.floor(pw / 256)));
-      W = Math.floor(pw / n); H = Math.floor(ph / n);
+      W = Math.floor(pw / n); H = Math.floor(ph / n); DP = d / n;
       cv.style.width = (W * n / d) + 'px'; cv.style.height = (H * n / d) + 'px';
     } else {
       cv.style.width = cv.style.height = '';
       if (r >= 1.3) { H = 240; W = Math.round(240 * r); } else { W = 256; H = Math.round(256 / r); }
+      DP = H / Math.max(1, innerHeight);
     }
+    if (cv.width !== W || cv.height !== H) signing = null;  // 0.67: a stroke ends with the size it was written at
     cv.width = W; cv.height = H; ctx.imageSmoothingEnabled = false;
     var tabH = Math.round(16 * BIG);
     layout.tabY = H - tabH;
@@ -237,7 +242,6 @@
       tabs = ['status', 'world', 'list'];
     }
     if (tab === 'dances') tab = 'world';
-    if (!compact && tabs.indexOf(tab) < 0 && tab !== 'options') tab = tabs[0];   // the small card's box keeps the tab
     draw();
   }
   addEventListener('resize', resize);
@@ -263,7 +267,10 @@
     stage('draw'); draw();
     stage('idle');
   }
-  window.onSession = window.onRom = function () { signs = null; logo = null; logoTried = false; if (window.ShantaeMap) ShantaeMap.reset(); loadRom(); draw(); };
+  window.onSession = window.onRom = function () {
+    signs = null; logo = null; logoTried = false; if (window.ShantaeMap) ShantaeMap.reset(); loadRom();
+    if (padOn) onPadShut(); else draw();                   // 0.67: a signing field left open in the launcher folds (the app didn't count it as open there)
+  };
   window.onDev = function () { draw(); };
 
   // ------------------------------------------------------------------ drawing helpers
@@ -717,11 +724,11 @@
   }
   function hms(frames) { var s = Math.floor(frames / 59.7275); return Math.floor(s / 3600) + ':' + pad(Math.floor(s / 60) % 60, 2) + ':' + pad(s % 60, 2); }
   function drawStats(p) {
-    if (runPick >= 0 && hall.length) { drawRuns(p); return; }
+    if (runPick >= 0 && hall.length && !appCards()) { drawRuns(p); return; }
     var rows = [['PLAY TIME', hms(stats.t)], ['GEMS EARNED', String(stats.gemsIn)], ['GEMS SPENT', String(stats.gemsOut)],
                 ['ITEMS USED', String(stats.items)], ['HEARTS LOST', (stats.hearts / 4).toFixed(stats.hearts % 4 ? 2 : 0)],
                 ['TIMES DOWN', String(stats.deaths)], ['DANCES', String(stats.dances)], ['NIGHTS', String(stats.nights)]];
-    var runsH = hall.length ? 16 : 0;                                 // the SIGNED RUNS button above the bottom line
+    var runsH = hall.length && !appCards() ? 16 : 0;                  // the SIGNED RUNS button above the bottom line (0.67: Dual's are in its menus)
     var y = p.y, rh = p.h - runsH >= rows.length * 13 + 30 ? 13 : 11;
     if (runsH) button('SIGNED RUNS (' + hall.length + ')', p.x, p.y + p.h - 12 - runsH, p.w, function () { runPick = 0; });
     rows.forEach(function (r, i) {
@@ -741,9 +748,10 @@
     });
   }
 
-  // STATS > SIGNED RUNS (0.47 / Link 0.14): the runs the ending card saved (sd.hall), newest first, with the signature
+  // STATS > SIGNED RUNS (0.47 / Link 0.14): the runs the ending card saved (sd.hall), newest first, with the signature. Since
+  // 0.67 in Shantae Link alone: Shantae Dual has them as SIGNED CARDS in the launcher and the pause menu (sendCards)
   var runPick = -1, runPics = {};
-  /** The signature as an image cropped to its ink (null while it loads, false when blank). */
+  /** A signature kept as a picture (before 0.67), cropped to its ink (null while it loads, false when blank). */
   function runPic(r) {
     var key = String(r.t);
     if (runPics[key] !== undefined) return runPics[key];
@@ -771,9 +779,10 @@
       .forEach(function (row) { G.text(ctx, row[0], p.x, y, C.lgrey); G.textR(ctx, row[1], p.x + p.w, y, C.white); y += 10; });
     if (r.dev) { G.text(ctx, 'DEV CODES USED', p.x, y, C.red); y += 10; }
     y += 2;
-    var by = p.y + p.h - 12, bh = Math.max(12, by - 4 - y), pic = runPic(r);
+    var by = p.y + p.h - 12, bh = Math.max(12, by - 4 - y), pic = r.u ? null : runPic(r);
     ctx.fillStyle = '#100820'; ctx.fillRect(p.x, y, p.w, bh);
-    if (pic) {
+    if (r.u) drawInk(r.s || [], p.x, y, p.w, bh);                     // 0.67: kept as strokes
+    else if (pic) {
       var sc = Math.min(1, (p.w - 8) / pic.w, (bh - 8) / pic.h), dw = Math.max(1, Math.round(pic.w * sc)), dh = Math.max(1, Math.round(pic.h * sc));
       ctx.imageSmoothingEnabled = sc < 1;
       ctx.drawImage(pic.im, pic.x, pic.y, pic.w, pic.h, p.x + Math.round((p.w - dw) / 2), y + Math.round((bh - dh) / 2), dw, dh);
@@ -1078,7 +1087,7 @@
     ctx.drawImage(im, x + ((box - im.width * k) >> 1), y + ((box - im.height * k) >> 1), im.width * k, im.height * k);
   }
   function drawShop() {
-    cardView = 'shop'; sigBox = null;
+    cardView = 'shop';
     ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
     var t = shop.t, e = t.list[shop.cur], o = shopEntry(e), towns = window.ShantaeWorld && ShantaeWorld.TOWNS, said = [];
     function put(s, x, y, col, sc) { sc = sc || 1; G.text(ctx, s, x, y, col, sc); said.push([s, x, y, s.length * 8 * sc, 8 * sc]); }
@@ -1393,7 +1402,7 @@
   var TOUR_OK = DUAL || RA, tourAt = -1, tourBox = {}, tourCard = null, tourBack = null, tourCalmT = 0, tourFrames = -1;
   var tourDone = TOUR_OK && !!load('sd.tour', 0);
   function mark(k, x, y, w, h) { if (TOUR_OK) tourBox[k] = [x, y, w, h]; }
-  function tourLive() { return tourAt >= 0 && !!st && st.inGame && !credits && !boss.length && !dancePop && !quietOn && !shop; }   // 0.65: it waits out a quiet screen (0.66: a shop)
+  function tourLive() { return tourAt >= 0 && !!st && st.inGame && !credits && !cardUp() && !boss.length && !dancePop && !quietOn && !shop; }   // 0.65: it waits out a quiet screen (0.66: a shop; 0.67: a card kept past its ending)
   /** [id, title, words, tab, map view, the part it frames (mark()'s key)]. */
   function tourSteps() {
     var side = !!layout.side, list = [], pw = Math.floor(layout.pane.w / 8) * 8 - 20;
@@ -1459,7 +1468,7 @@
     var f = st ? st.frames : -1, moved = f !== tourFrames;
     tourFrames = f;
     if (tourAt >= 0 || tourDone) { tourCalmT = 0; return; }
-    var calm = moved && !!st && st.inGame && !credits && !boss.length && !dancePop && !quietOn && !shop && !(autoDance && Date.now() < autoDance.until);
+    var calm = moved && !!st && st.inGame && !credits && !cardUp() && !boss.length && !dancePop && !quietOn && !shop && !(autoDance && Date.now() < autoDance.until);
     if (!calm) tourCalmT = 0;
     else if (!tourCalmT) tourCalmT = Date.now();
     else if (Date.now() - tourCalmT >= 3000) tourStart();
@@ -1589,10 +1598,26 @@
   // ------------------------------------------------------------------ ending card (credits)
   // While the credits roll (and on THE END after them) the game runs its credits code in bank $1C at $7040 and up:
   // node 0 / 1 script PC there (SHANTAE-RAM.md, "Defeat and ending"). Nothing else uses that part of the bank; the
-  // other bank-$1C scenes run below $7000. The card shows the real date and time, play time and collection, and a
-  // signature field you draw your name in with a finger. SAVE keeps the run (signature as a small PNG) in
-  // localStorage (sd.hall), as Metroid Dual's mission report does.
-  var credits = false, report = null, hall = load('sd.hall', []), sigBox = null, drawing = null;
+  // other bank-$1C scenes run below $7000. The card shows the real date and time, play time and collection, and a field
+  // to sign with a finger. SAVE keeps the run in localStorage (sd.hall), as Metroid Dual's mission report does, and in
+  // Shantae Dual hands it to the app too (sendCards).
+  // 0.67 (the user: "Add the new END CARD signing standard (Tap to Sign)"; Dual Playbook 05 "Tap to sign", from Portrait
+  // of Ruin Dual 0.57-0.59): the card's field is a button. A tap on it, a stroke begun on it, or SIGN opens the signing
+  // field over the whole screen this page is on, as the finger lifts (openPad, drawPad). Where the page has only a part of
+  // its screen (SINGLE SCREEN's panel, a split window, the side panel) the app gives it the rest meanwhile (N.panelFull,
+  // MainActivity.setPanelFull); the page only lays itself out to the size it gets (resize). SAVE there keeps the card and
+  // brings it back, the signature fitted into its field; SIGN AGAIN then signs that same card, not a second one. BACK
+  // brings the card back with the ink kept and SAVE on it. The ending running out takes neither the signing field away nor
+  // a card with unsaved ink (report.over): it stays until CLOSE.
+  var credits = false, report = null, hall = load('sd.hall', []);
+  if (!Array.isArray(hall)) hall = [];
+  var padOn = false, padBox = null;          // the signing field is up; where it was drawn (page pixels)
+  var signing = null, press = null;          // the pointer writing on it; a button that acts as the finger lifts, held down
+  var full = false, swapAt = -1000, keepMsg = '';
+  /** The card, its signing field or its small box is up: while the credits run, until it's closed; after them, with ink to save. */
+  function cardUp() { return !!report && !report.shut && (credits || report.over); }
+  /** SINGLE SCREEN: the page is in the panel over the game, where a signed card shrinks to a box. */
+  function singlePanel() { return !!(DUAL && !RA && N.panelCompact && N.panelOn && N.panelOn()); }
   function readCredits() {
     var was = credits;
     credits = false;
@@ -1603,33 +1628,221 @@
         if (bank === 0x1C && (hi << 8 | lo) >= 0x7040) credits = true;
       }
     }
-    if (credits && !was && !report) {
-      var now = new Date(), cp = completion(st);
-      report = { date: now.getFullYear() + '-' + pad(now.getMonth() + 1, 2) + '-' + pad(now.getDate(), 2),
-                 clock: pad(now.getHours(), 2) + ':' + pad(now.getMinutes(), 2), t: now.getTime(),
-                 frames: stats.t, percent: cp.percent, rows: cp.rows, gems: st.gems, deaths: stats.deaths,
-                 monsters: window.ShantaeMonsters ? ShantaeMonsters.count() : 0,
-                 monstersOf: window.ShantaeMonsters ? ShantaeMonsters.LIST.length : 0,
-                 dev: !!(N && N.devUsed && N.devUsed()), saved: false, sig: null, sw: 0, sh: 0 };
-      if (statsDirty) { save('sd.stats', stats); statsDirty = false; }
-    }
-    if (!credits && was) {
-      report = null; drawing = null;
-      if (compact) { compact = false; if (N.panelCompact) N.panelCompact(false); if (N.panel) N.panel(false); }   // a new game: the panel goes
+    if (credits && !was) {
+      if (report) report.over = false;       // a card kept past its ending, and the ending back (a state of it loaded): the same card goes on
+      else openReport();
+    } else if (!credits && was && report) {
+      if (!report.shut && (padOn || report.ink.length && !report.saved)) report.over = true;
+      else dropCard();
     }
   }
+  function openReport() {
+    var now = new Date(), cp = completion(st);
+    report = { date: now.getFullYear() + '-' + pad(now.getMonth() + 1, 2) + '-' + pad(now.getDate(), 2),
+               clock: pad(now.getHours(), 2) + ':' + pad(now.getMinutes(), 2), t: now.getTime(),
+               frames: stats.t, percent: cp.percent, rows: cp.rows, gems: st.gems, deaths: stats.deaths,
+               monsters: window.ShantaeMonsters ? ShantaeMonsters.count() : 0,
+               monstersOf: window.ShantaeMonsters ? ShantaeMonsters.LIST.length : 0,
+               dev: !!(N && N.devUsed && N.devUsed()), ink: [], shape: null, saved: false, shut: false, over: false };
+    swapped();
+    if (statsDirty) { save('sd.stats', stats); statsDirty = false; }
+  }
+  /** The ending is over (a new game), or a card kept past it has nothing left to save. SINGLE SCREEN's small box goes with
+   *  its panel: the app shuts it at once and puts its size back (MainActivity.setPanel). */
+  function dropCard() {
+    report = null; padOn = false; keepMsg = '';
+    swapped();
+    if (compact) { compact = false; if (N.panel) N.panel(false); }
+  }
+  /** The card, the signing field or the small box has just taken the page's place. For 250 ms nothing there answers, neither
+   *  the ink nor a button (pointerdown), so a double tap's second tap does nothing, and neither does anything held down. */
+  function swapped() { swapAt = performance.now(); signing = null; press = null; drag = null; }   // not Date.now(): a clock put back would hold every tap
+
   // 0.65, SINGLE SCREEN (Dual Playbook 05 "the end card shrinks after it's signed", Wario Land 2 Dual 0.22's): SAVE shrinks
   // the panel to a box at the screen's right edge (N.panelCompact, MainActivity: 4:3, 30% of the height) with only the time,
   // the date and the signature, so the credits show. A tap on the box brings the whole card back, saved, with CLOSE;
   // CLOSE, or shutting the panel while the box is up (the arrow, LINK PANEL, Back, the pause menu: onPanelShut), shuts the
-  // card for the rest of the credits (report.shut: the card shows while they run, so it needs the latch).
+  // card for the rest of the credits (report.shut: the card shows while they run, so it needs the latch). 0.67: unless the
+  // panel is opened again while they run (onPanel): then a card closed by mistake is back.
   var compact = false, cardBox = {};
   function setCompact(on) {
+    swapped();
     if (compact === on) return;
     compact = on;
     if (N && N.panelCompact) N.panelCompact(on);
   }
   window.onPanelShut = function () { if (compact) { compact = false; closeCard(); draw(); } };
+  /** The app opened or shut SINGLE SCREEN's panel. Either way the signing field is folded, its ink kept. */
+  window.onPanel = function (open) {
+    if (!report) return;
+    swapped(); full = padOn = false;
+    if (open) { compact = false; if (credits) report.shut = false; }
+    else if (report.over && (report.saved || !report.ink.length)) dropCard();
+    draw();
+  };
+  function closeCard() {
+    if (!report) return;
+    if (report.over) report = null; else report.shut = true;
+    padOn = false; keepMsg = '';
+    setCompact(false); setFull(false);
+  }
+
+  // ---- the signing field (0.67)
+  function setFull(on) {
+    swapped();
+    if (full === on) return;
+    full = on;
+    if (DUAL && !RA && N.panelFull) N.panelFull(on);
+  }
+  function openPad() { if (!cardUp()) return; padOn = true; keepMsg = ''; setFull(true); }
+  /** The app folded it (the controller's BACK or PAUSE MENU, the pause menu opening, a display gone): the card, the ink kept. */
+  window.onPadShut = function () { swapped(); full = padOn = false; draw(); };
+  // A signature is its strokes, each a list of points as shares of the signing field's shorter side, x and y alike (shares of
+  // the width made the same handwriting small on the card where the field is wide: Portrait of Ruin Dual 0.57).
+  /** Where ink written on a field of one shape (report.shape, in those shares) goes on a field sw x sh: [scale, dx, dy]. The
+   *  same place on the same shape; when the page has moved to another screen since, the middle, smaller if it must be. */
+  function padMap(r, sw, sh) {
+    var a = r.shape;
+    if (!a || !r.ink.length || Math.abs(a[0] - sw) < 0.02 && Math.abs(a[1] - sh) < 0.02) return [1, 0, 0];
+    var k = Math.min(1, sw / a[0], sh / a[1]);
+    return [k, (sw - a[0] * k) / 2, (sh - a[1] * k) / 2];
+  }
+  function inkLines(strokes, ox, oy, k, pen) {
+    ctx.strokeStyle = ctx.fillStyle = C.white; ctx.lineWidth = pen; ctx.lineCap = ctx.lineJoin = 'round';
+    strokes.forEach(function (s) {
+      ctx.beginPath();
+      if (s.length === 1) { ctx.arc(ox + s[0][0] * k, oy + s[0][1] * k, pen / 2, 0, 2 * Math.PI); ctx.fill(); return; }
+      s.forEach(function (p, i) { if (i) ctx.lineTo(ox + p[0] * k, oy + p[1] * k); else ctx.moveTo(ox + p[0] * k, oy + p[1] * k); });
+      ctx.stroke();
+    });
+  }
+  /** A signature fitted into a box (the card's field, the small box, SIGNED RUNS): as large as fits in its own proportions,
+   *  centred, and never over 1.6 times the box's width for each unit, so a dot stays a dot. Gives where the ink went. */
+  function drawInk(strokes, x, y, w, h, pen) {
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    strokes.forEach(function (s) { s.forEach(function (p) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }); });
+    if (x1 < x0) return null;
+    var m = Math.max(2, Math.min(4, h * 0.08)), k = Math.min((w - 2 * m) / Math.max(0.004, x1 - x0), (h - 2 * m) / Math.max(0.004, y1 - y0), (w - 2 * m) * 1.6);
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    inkLines(strokes, x + w / 2 - (x0 + x1) / 2 * k, y + h / 2 - (y0 + y1) / 2 * k, k, pen || Math.max(1.3, Math.min(2.2, 3 * k / H)));
+    ctx.restore();
+    var iw = (x1 - x0) * k, ih = (y1 - y0) * k;
+    return [x + (w - iw) / 2, y + (h - ih) / 2, iw, ih];
+  }
+  /** A button of the card or the signing field; the 2 px above and below it take taps too. Off: dim, and takes none. */
+  function cardButton(list, label, x, y, w, h, s, on, main, fn, lift) {
+    ctx.globalAlpha = on ? 1 : 0.4;
+    ctx.fillStyle = main ? C.sel : C.dpurple; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = main ? C.gold : C.dred; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    G.textC(ctx, label, x + w / 2, y + Math.floor((h - 8 * s) / 2) + (s > 1 ? 1 : 0), main ? C.white : C.ink, s);
+    ctx.globalAlpha = 1;
+    var hh = Math.min(h + 4, H - y + 2);
+    list.push([label, x, y - 2, w, hh, !!on]);
+    if (on) tap(x, y - 2, w, hh, fn);
+    if (on && lift) buttons[buttons.length - 1].lift = true;
+  }
+  /** The signing field: the whole page to write on, a line to write along, and CLEAR, BACK and SAVE under it. */
+  function drawPad() {
+    var r = report;
+    ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
+    // 48 dp tall with the part that takes taps, less only where that would be more than about a sixth of the page
+    var bh = Math.max(20, Math.min(Math.ceil(48 * DP) - 4, Math.floor(H * 0.16))), by = H - 3 - bh;
+    var b = { x: 4, y: 4, w: W - 8, h: by - 8, u: 0, pen: Math.max(1.5, Math.min(3, 4 * DP)), buttons: [] };
+    b.u = Math.min(b.w, b.h);
+    ctx.fillStyle = '#100820'; ctx.fillRect(b.x, b.y, b.w, b.h);
+    var ry = b.y + Math.floor(b.h * 0.7);
+    ctx.fillStyle = '#5a3a7a'; ctx.fillRect(b.x + 14, ry, b.w - 28, 1);
+    G.text(ctx, 'X', b.x + 14, ry - 11, '#5a3a7a');
+    if (!r.ink.length) {
+      var s = W >= 400 ? 2 : 1, ty = b.y + Math.floor(b.h * 0.3);
+      G.textC(ctx, 'SIGN YOUR CARD', W / 2, ty - 8 * (s - 1), C.gold, s);
+      G.textC(ctx, 'WRITE ANYWHERE IN THE BOX', W / 2, ty + 14, C.lgrey);
+    }
+    var m = padMap(r, b.w / b.u, b.h / b.u);
+    ctx.save(); ctx.beginPath(); ctx.rect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); ctx.clip();
+    inkLines(r.ink, b.x + m[1] * b.u, b.y + m[2] * b.u, m[0] * b.u, b.pen);
+    ctx.restore();
+    ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+    var has = r.ink.length > 0, bw = Math.floor((W - 16) / 3), bs = bh >= 22 && bw >= 90 ? 2 : 1;
+    [['CLEAR', has, false, function () { r.ink = []; r.shape = null; r.saved = false; }],
+     ['BACK', true, false, function () { padOn = false; setFull(false); }],
+     ['SAVE', has && !r.saved, true, saveCard]].forEach(function (q, i) { cardButton(b.buttons, q[0], 4 + i * (bw + 4), by, bw, bh, bs, q[1], q[2], q[3]); });
+    padBox = b;
+  }
+  /** Where a pointer is on the signing field, in its shares; kept on the field. */
+  function padPoint(e) {
+    var q = touchAt(e), b = padBox;
+    return [Math.max(0, Math.min(b.w, q[0] - b.x)) / b.u, Math.max(0, Math.min(b.h, q[1] - b.y)) / b.u];
+  }
+  /** A finger down on the signing field: a stroke, the only one while it lasts (a resting palm is another pointer). */
+  function strokeStart(e) {
+    var r = report, b = padBox, m = padMap(r, b.w / b.u, b.h / b.u);
+    if (m[0] !== 1 || m[1] || m[2]) r.ink = r.ink.map(function (s) { return s.map(function (p) { return [p[0] * m[0] + m[1], p[1] * m[0] + m[2]]; }); });
+    r.shape = [b.w / b.u, b.h / b.u];
+    signing = e.pointerId; r.saved = false;
+    r.ink.push([padPoint(e)]);
+    try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+  }
+  function strokeMove(e) {
+    var s = report && report.ink[report.ink.length - 1], all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    if (!s || !padBox) return;
+    (all.length ? all : [e]).forEach(function (c) {          // every point the screen read since the last frame: a fast stroke stays round
+      var p = padPoint(c), l = s[s.length - 1];
+      if (Math.abs(p[0] - l[0]) + Math.abs(p[1] - l[1]) >= 0.002) s.push(p);
+    });
+  }
+  /** SAVE: the card kept, the newest last, at most 20; signed again it takes the place of the one kept before. */
+  function saveCard() {
+    var r = report;
+    if (!r || !r.ink.length) return;
+    padOn = false;
+    var list = hall.filter(function (h) { return h.t !== r.t; });
+    list.push({ u: 1, s: r.ink.map(function (s) { return s.map(function (p) { return [+p[0].toFixed(4), +p[1].toFixed(4)]; }); }), date: r.date, clock: r.clock, t: r.t,
+                frames: r.frames, percent: r.percent, monsters: r.monsters, deaths: r.deaths, dev: r.dev, rows: cardRows(r) });
+    list = list.slice(-20);
+    try { store.setItem('sd.hall', JSON.stringify(list)); }
+    catch (e) { keepMsg = 'COULD NOT KEEP IT'; setFull(false); return; }
+    hall = list; r.saved = true; keepMsg = '';
+    sendCards();
+    // SINGLE SCREEN, the credits running: straight to the small box, out of their way; the app drops the signing field's size
+    // in the same step (MainActivity.setPanelCompact), or the panel would show between the two
+    if (credits && singlePanel()) { full = false; setCompact(true); } else setFull(false);
+  }
+
+  // ---- the signed cards in the app (0.67): Shantae Dual shows them in its launcher and pause menu (SIGNED CARDS)
+  function appCards() { return DUAL && !RA && !!(N.saveCards && N.signedCards); }
+  /** A kept card ready to draw, its words and numbers as the card showed them, so the menu's page can't disagree. One kept
+   *  before 0.67 has a picture for its ink and four of the numbers. */
+  function cardOf(h) {
+    var c = { at: h.t || 0, date: h.date || '', clock: h.clock || '', dev: !!h.dev,
+              rows: h.rows || [['PLAY TIME', hms(h.frames || 0), 0], ['COMPLETION', (h.percent || 0) + '%', h.percent >= 100 ? 1 : 2],
+                               ['MONSTERS MET', String(h.monsters || 0), 0], ['TIMES DOWN', String(h.deaths || 0), 0]] };
+    if (h.u) c.s = h.s; else c.png = h.sig || '';
+    return c;
+  }
+  /** This page's cards to the app, at each SAVE and as the page starts (those kept before 0.67 too). The app's that this page
+   *  doesn't have stay in the list, so a page whose storage was lost can't empty it. */
+  function sendCards() {
+    if (!appCards()) return;
+    var list = hall.map(cardOf), mine = {}, had = [];
+    list.forEach(function (c) { mine[c.at] = 1; });
+    try { had = JSON.parse(N.signedCards()); } catch (e) {}
+    if (!Array.isArray(had)) had = [];
+    list = list.concat(had.filter(function (c) { return c && c.at && !mine[c.at]; })).sort(function (a, b) { return b.at - a.at; }).slice(0, 30);
+    try { N.saveCards(JSON.stringify(list)); } catch (e) {}
+  }
+
+  // ---- the card
+  /** Its rows: [label, value, tone (0 white, 1 green: complete, 2 gold)]. */
+  function cardRows(r) {
+    function count(k) { var row = r.rows.filter(function (q) { return q[0] === k; })[0]; return row ? [row[2] + '/' + row[3], row[2] >= row[3] ? 1 : 0] : ['-', 0]; }
+    return [['PLAY TIME', hms(r.frames), 0], ['COMPLETION', r.percent + '%', r.percent >= 100 ? 1 : 2],
+            ['HEART HOLDERS'].concat(count('heart')), ['FIREFLIES'].concat(count('firefly')),
+            ['WARP SQUIDS'].concat(count('squid')), ['TALISMANS'].concat(count('talisman')),
+            ['FIGHTER GEAR'].concat(count('gear')), ['DANCES'].concat(count('dance')),
+            ['MONSTERS MET', r.monsters + '/' + r.monstersOf, r.monsters >= r.monstersOf && r.monstersOf ? 1 : 0],
+            ['TIMES DOWN', String(r.deaths), 0]];
+  }
   /** The signed card, small: the time as large as fits (up to 6x), the date under it (up to 3x), then the signature. */
   function drawCompact() {
     var r = report;
@@ -1639,132 +1852,55 @@
     var ds = Math.max(1, Math.min(3, Math.floor((W - 24) / (r.date.length * 8))));
     G.textC(ctx, r.clock, W / 2, 12, C.gold, ts);
     G.textC(ctx, r.date, W / 2, 12 + 8 * ts + 5, C.white, ds);
-    var top = 12 + 8 * ts + 5 + 8 * ds + 6, aw = W - 24, ah = Math.floor(H / 8) * 8 - 12 - top, im = r.sigCrop;
+    var top = 12 + 8 * ts + 5 + 8 * ds + 6, ah = Math.floor(H / 8) * 8 - 12 - top;
     cardBox = { compact: true, clock: [Math.round(W / 2 - r.clock.length * 4 * ts), 12, r.clock.length * 8 * ts, 8 * ts], ts: ts, ds: ds,
                 date: [Math.round(W / 2 - r.date.length * 4 * ds), 12 + 8 * ts + 5, r.date.length * 8 * ds, 8 * ds], sig: null };
-    if (im && ah > 4) {
-      var k = Math.min(4, aw / im.width, ah / im.height);
-      if (k >= 1) k = Math.floor(k);
-      var iw = Math.max(1, Math.round(im.width * k)), ih = Math.max(1, Math.round(im.height * k));
-      var ix = Math.round((W - iw) / 2), iy = Math.round(top + (ah - ih) / 2);
-      ctx.imageSmoothingEnabled = false;
-      // four times, a pixel apart: the 1 px pen line stays whole when the box shows the page smaller than its pixels
-      for (var d = 0; d < 4; d++) ctx.drawImage(im, ix + (d & 1), iy + (d >> 1), iw, ih);
-      cardBox.sig = [ix, iy, iw + 1, ih + 1];
-    }
+    if (ah > 4) cardBox.sig = drawInk(r.ink, 12, top, W - 24, ah, Math.max(2, Math.min(4, 1.6 * DP)));   // the box is drawn at about a screen pixel each: a pen that stays whole
     tap(0, 0, W, H, function () { setCompact(false); });
   }
   function endingCard() {
-    var r = report; if (!r) return;
-    // 0.65 (Dual Playbook 05 "End report"): the date and time beside the signature field, on its row, on every screen shape;
-    // Shantae Link's card too since 0.21 (it kept them over the rows). SINGLE SCREEN's small box is Dual's alone
-    var dual = DUAL && !RA, beside = DUAL || RA;
-    var P = panel(4, 4, W - 8, H - 8, 'QUEST COMPLETE'), cx = P.x + P.w / 2, y = P.y;
-    if (!beside) { G.textC(ctx, r.date + '  ' + r.clock, cx, y, C.white); y += 13; }
-    var full = function (k) { var row = r.rows.filter(function (q) { return q[0] === k; })[0]; return row ? [row[2] + '/' + row[3], row[2] >= row[3] ? C.green : C.white] : ['-', C.white]; };
-    var rows = [['PLAY TIME', hms(r.frames), C.white], ['COMPLETION', r.percent + '%', r.percent >= 100 ? C.green : C.gold],
-                ['HEART HOLDERS'].concat(full('heart')), ['FIREFLIES'].concat(full('firefly')),
-                ['WARP SQUIDS'].concat(full('squid')), ['TALISMANS'].concat(full('talisman')),
-                ['FIGHTER GEAR'].concat(full('gear')), ['DANCES'].concat(full('dance')),
-                ['MONSTERS MET', r.monsters + '/' + r.monstersOf, r.monsters >= r.monstersOf && r.monstersOf ? C.green : C.white],
-                ['TIMES DOWN', String(r.deaths), C.white]];
+    var r = report, inked = r.ink.length > 0, TONE = [C.white, C.green, C.gold];
+    var P = panel(4, 4, W - 8, H - 8, 'QUEST COMPLETE'), y = P.y, rows = cardRows(r);
     var cols = P.w >= 270 ? 2 : 1, gap = 10, colW = Math.floor((P.w - gap * (cols - 1)) / cols), per = Math.ceil(rows.length / cols), rh = 10;
     rows.forEach(function (row, i) {
       var c = Math.floor(i / per), rr = i % per, x0 = P.x + c * (colW + gap), x1 = x0 + colW;
       var lab = row[0].length * 8 + 8 + row[1].length * 8 > colW ? row[0].replace('HEART HOLDERS', 'HEARTS').replace('FIGHTER GEAR', 'GEAR').replace('MONSTERS MET', 'MONSTERS') : row[0];
-      G.text(ctx, lab, x0, y + rr * rh, C.lgrey); G.textR(ctx, row[1], x1, y + rr * rh, row[2]);
+      G.text(ctx, lab, x0, y + rr * rh, C.lgrey); G.textR(ctx, row[1], x1, y + rr * rh, TONE[row[2]]);
     });
-    y += per * rh + 2;
-    if (r.dev && !beside) { G.textC(ctx, 'DEV CODES USED', cx, y, C.red); y += 10; }
-    y += 2;
-    // signature field
-    G.text(ctx, r.saved ? 'SIGNED' : 'SIGN YOUR NAME', P.x, y, r.saved ? C.green : C.ink);
-    if (r.dev && beside) G.textR(ctx, 'DEV CODES USED', P.x + P.w, y, C.red);     // 0.65: on this row, so the field keeps its size
+    y += per * rh + 4;
+    G.text(ctx, keepMsg || (r.saved ? 'SIGNED' : inked ? 'NOT SAVED YET' : 'SIGN YOUR CARD'), P.x, y, keepMsg ? C.red : r.saved ? C.green : C.ink);
+    if (r.dev && !keepMsg) G.textR(ctx, 'DEV CODES USED', P.x + P.w, y, C.red);
     y += 10;
-    var dw = beside ? 88 : 0;                                                        // the date's column: 10 letters and a gap
-    var bx = P.x, bw = P.w - dw, by = y, bh = Math.max(28, P.y + P.h - y - 16);    // same size once saved, so the drawing stays
-    var asSaved = r.saved && r.sig && (r.sw !== bw || r.sh !== bh) && r.sigCrop;   // a saved card on another screen shape
-    if (!asSaved && (!r.sig || r.sw !== bw || r.sh !== bh)) {
-      // 0.65: a new screen shape stretches the drawing to fit (Super Mario Advance Dual 0.32's), both ways round: shrinking
-      // keeps thin lines, growing leaves no gaps. It used to start a blank field
-      var old = r.sig, ow = r.sw, oh = r.sh; r.sig = new Uint8Array(bw * bh); r.sw = bw; r.sh = bh;
-      if (old && ow && oh) {
-        for (var k0 = 0; k0 < old.length; k0++) if (old[k0]) r.sig[Math.floor(Math.floor(k0 / ow) * bh / oh) * bw + Math.floor((k0 % ow) * bw / ow)] = 1;
-        for (var qy = 0; qy < bh; qy++) for (var qx = 0; qx < bw; qx++) if (old[Math.floor(qy * oh / bh) * ow + Math.floor(qx * ow / bw)]) r.sig[qy * bw + qx] = 1;
-      }
-    }
-    sigBox = r.saved ? null : { x: bx, y: by, w: bw, h: bh };
-    cardBox = { compact: false, field: [bx, by, bw, bh], date: null, buttons: [] };
+    // the field, a button since 0.67 (nothing is drawn on it, it opens the signing field), with the date and time beside it
+    // on the same row (0.65, Dual Playbook 05 "End report") and the buttons under both
+    var bt = Math.max(14, Math.min(Math.round(16 * BIG), P.y + P.h - y - 48));       // the buttons' height: LINK BUTTONS' where the field keeps 44 px
+    var bx = P.x, bw = P.w - 88, by = y, bh = Math.max(28, P.y + P.h - y - bt - 4);  // 88: the date's 10 letters and a gap
+    cardBox = { compact: false, field: [bx, by, bw, bh], date: null, sig: null, buttons: [] };
     ctx.fillStyle = '#100820'; ctx.fillRect(bx, by, bw, bh);
-    ctx.fillStyle = C.dpurple; ctx.fillRect(bx, by, bw, 1); ctx.fillRect(bx, by + bh - 1, bw, 1); ctx.fillRect(bx, by, 1, bh); ctx.fillRect(bx + bw - 1, by, 1, bh);
-    ctx.fillStyle = '#3a2050'; ctx.fillRect(bx + 8, by + bh - 9, bw - 16, 1);          // signing line
-    ctx.fillStyle = C.white;
-    if (asSaved) {                             // the saved signature, as it was signed, centred (smaller if it must be)
-      var sc = r.sigCrop, kk = Math.min(1, (bw - 4) / sc.width, (bh - 4) / sc.height);
-      var siw = Math.max(1, Math.round(sc.width * kk)), sih = Math.max(1, Math.round(sc.height * kk));
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(sc, bx + Math.floor((bw - siw) / 2), by + Math.floor((bh - sih) / 2), siw, sih);
-    } else for (var k = 0; k < r.sig.length; k++) if (r.sig[k]) ctx.fillRect(bx + (k % bw), by + Math.floor(k / bw), 1, 1);
-    if (beside) {                              // the date over the time (2x), in the middle of the field's height
-      var dx = bx + bw + 8, mid = by + Math.floor(bh / 2);
-      G.text(ctx, r.date, dx, mid - 14, C.white);
-      G.textC(ctx, r.clock, dx + 40, mid - 2, C.gold, 2);
-      cardBox.date = [dx, mid - 14, 80, 28];
-    }
-    if (!r.saved) {
-      var ty = by + bh + 3;
-      button('CLEAR', P.x + P.w - 108, ty, 48, function () { r.sig.fill(0); });
-      button('SAVE', P.x + P.w - 52, ty, 52, function () {
-        if (!r.sig.some(function (v) { return v; })) return;
-        var oc = document.createElement('canvas'); oc.width = bw; oc.height = bh;
-        var ox = oc.getContext('2d'); ox.fillStyle = '#fff';
-        for (var q = 0; q < r.sig.length; q++) if (r.sig[q]) ox.fillRect(q % bw, Math.floor(q / bw), 1, 1);
-        hall.push({ sig: oc.toDataURL('image/png'), date: r.date, clock: r.clock, t: r.t, frames: r.frames, percent: r.percent,
-                    monsters: r.monsters, deaths: r.deaths, dev: r.dev });
-        hall = hall.slice(-20); save('sd.hall', hall); r.saved = true; sigBox = null;
-        r.sigCrop = cropSig(r.sig, bw, bh);
-        if (dual && N.panelCompact && N.panelOn && N.panelOn()) setCompact(true);     // SINGLE SCREEN: out of the credits' way
-      });
-      cardBox.buttons = [['CLEAR', P.x + P.w - 108, ty, 48, 12], ['SAVE', P.x + P.w - 52, ty, 52, 12]];
-    } else if (dual && N.panelCompact && N.panelOn && N.panelOn()) {
-      // 0.65: SINGLE SCREEN's panel, the card back from its small box: CLOSE shuts it for the rest of the credits
-      var cy = by + bh + 3;
-      button('CLOSE', P.x + P.w - 52, cy, 52, closeCard);
-      cardBox.buttons = [['CLOSE', P.x + P.w - 52, cy, 52, 12]];
-    }
+    ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    if (inked) cardBox.sig = drawInk(r.ink, bx + 1, by + 1, bw - 2, bh - 2);
+    else { var ts = bw >= 192 && bh >= 40 ? 2 : 1; G.textC(ctx, 'TAP TO SIGN', bx + bw / 2, by + Math.floor(bh / 2) - 4 * ts, C.white, ts); }
+    tap(bx, by, bw, bh, openPad); buttons[buttons.length - 1].lift = true;
+    var dx = bx + bw + 8, mid = by + Math.floor(bh / 2);                             // the date over the time (2x), in the middle of the field's height
+    G.text(ctx, r.date, dx, mid - 14, C.white);
+    G.textC(ctx, r.clock, dx + 40, mid - 2, C.gold, 2);
+    cardBox.date = [dx, mid - 14, 80, 28];
+    // CLOSE: in SINGLE SCREEN once it's signed (the card back from its small box), and on a card kept past its ending. Without
+    // a panel the card goes with the credits, and one closed there couldn't be had back
+    var list = [r.saved ? ['SIGN AGAIN', openPad, true] : inked ? ['SAVE', saveCard, false] : ['SIGN', openPad, true]];
+    if (r.over || r.saved && singlePanel()) list.push(['CLOSE', closeCard, false]);
+    var lw = Math.floor((P.w - 4 * (list.length - 1)) / list.length);
+    list.forEach(function (q, i) { cardButton(cardBox.buttons, q[0], P.x + i * (lw + 4), by + bh + 3, lw, bt, 1, true, i === 0 && !r.saved, q[1], q[2]); });
   }
-  function closeCard() { if (report) report.shut = true; drawing = null; setCompact(false); }
-  /** The signature cut to its ink, white on clear, for the small box. */
-  function cropSig(px, w, h) {
-    var x0 = w, x1 = -1, y0 = h, y1 = -1;
-    for (var k = 0; k < px.length; k++) if (px[k]) { var x = k % w, y = Math.floor(k / w);
-      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    if (x1 < 0) return null;
-    var c = document.createElement('canvas'); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
-    var cx2 = c.getContext('2d'); cx2.fillStyle = '#fff';
-    for (var q = 0; q < px.length; q++) if (px[q]) cx2.fillRect(q % w - x0, Math.floor(q / w) - y0, 1, 1);
-    return c;
-  }
-  // tests/cardsmalltest.py: the card's parts as last drawn (page pixels), what the page shows, its tap targets
+  // tests/cardsmalltest.py, tests/signtest.py: the card's parts as last drawn (page pixels), what the page shows, its tap targets
   var cardView = '';
   window._linkCard = function () {
-    return { credits: credits, report: report ? { saved: report.saved, shut: !!report.shut, date: report.date, clock: report.clock,
-             ink: report.sig ? report.sig.reduce(function (a, v) { return a + v; }, 0) : 0 } : null,
-             compact: compact, view: cardView, box: cardBox, W: W, H: H, tab: tab,
+    return { credits: credits, report: report ? { saved: report.saved, shut: report.shut, over: report.over, date: report.date, clock: report.clock, t: report.t,
+             strokes: report.ink.length, ink: report.ink, shape: report.shape } : null,
+             compact: compact, full: full, pad: padOn ? padBox : null, view: cardView, box: cardBox, W: W, H: H, dp: DP, tab: tab, hall: hall.length, msg: keepMsg,
+             waiting: performance.now() - swapAt < 250, signing: signing,
              taps: buttons.map(function (b) { return [b.x, b.y, b.w, b.h]; }) };
   };
-  function sigPlot(x0, y0, x1, y1) {           // Bresenham line in logical pixels, 1 px pen
-    var r = report, b = sigBox; if (!r || !b) return;
-    var dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
-    for (var n = 0; n < 2000; n++) {
-      var px = x0 - b.x, py = y0 - b.y;
-      if (px >= 1 && py >= 1 && px < b.w - 1 && py < b.h - 1) r.sig[py * b.w + px] = 1;
-      if (x0 === x1 && y0 === y1) break;
-      var e2 = 2 * err;
-      if (e2 >= dy) { err += dy; x0 += sx; }
-      if (e2 <= dx) { err += dx; y0 += sy; }
-    }
-  }
 
   // ------------------------------------------------------------------ frame
   var TAB_NAMES = { status: ['SHANTAE', 'HERO'], dances: ['DANCES', 'DANCE'], world: ['MAP', 'MAP'],
@@ -1867,7 +2003,7 @@
     if (!quietOn) quietOff = 0;
   }
   function drawQuiet() {
-    cardView = 'quiet'; sigBox = null;
+    cardView = 'quiet';
     ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
     buildLogo();
     var A = 0.5, barH = H - layout.tabY, lw = logo ? logo.w : 56, lh = logo ? logo.h : 8;   // no logo: the name, 7 letters
@@ -1896,11 +2032,17 @@
   };
 
   function draw() {
+    drawView();
+    // SCREEN LOOK (0.70) over all of it, the signing field too. SINGLE SCREEN's small signed card goes without: there's no room
+    // for a pattern, and its time has to be read
+    if (LOOK) { if (plain) LOOK.hide(); else LOOK.show(cv, W, H); }
+  }
+  function drawView() {
     drawPage();
     // 0.65: the pause menu is over the game: the last view at 40%, no taps. Shantae Link 0.21: RetroArch paused (its
     // GET_STATUS says PAUSED: ra.js paused()), over a game it can read (its setup screen stays as it is)
     if ((DUAL && !RA || RA && st) && N.paused && N.paused()) {
-      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H); buttons = []; sigBox = null;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H); buttons = []; padBox = null;
     }
     if (!hangMsg) return;
     ctx.fillStyle = C.dred; ctx.fillRect(0, 0, W, 24);
@@ -1909,7 +2051,7 @@
     tap(0, 0, W, 24, function () { hangMsg = ''; });
   }
   function drawPage() {
-    buttons = [];
+    buttons = []; plain = false;
     tourBox = {}; tourCard = null;
     var tour = tourLive();                               // Dual 0.62: the tour's step picks the tab before anything is drawn
     if (tour) tourApply();
@@ -1917,9 +2059,19 @@
     // port), so the waiting screen instead of an empty status. The gear still opens OPTIONS (state slots).
     var waiting = !!st && !st.inGame && !st.maxHearts && !credits;
     if (st) setupSince = 0;                              // Link 0.21: the setup tour waits for 1.5 s of its screen in a row
+    if (cardUp()) {                                      // ahead of everything (0.67): a card kept past its ending is drawn from the report alone
+      setupSince = 0;
+      ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
+      cardView = padOn ? 'pad' : compact && report.saved ? 'small' : 'card';
+      plain = cardView === 'small';
+      if (padOn) drawPad(); else if (cardView === 'small') drawCompact(); else endingCard();
+      danceTick();
+      return;
+    }
+    if (tabs.indexOf(tab) < 0 && tab !== 'options') tab = tabs[0];   // 0.67: here and not in resize(), so the card's other sizes keep the tab
     if ((DUAL || RA) && shop && st && !credits) { drawShop(); return; }   // 0.66: a shop's list is up (in its talk: else quiet)
     // 0.65: the quiet screen; Shantae Link 0.21 too, once the game can be read (before that, its setup screen says why not)
-    if ((DUAL && !RA ? !st || quietOn : RA && !!st && quietOn) && !(credits && !(report && report.shut))) { drawQuiet(); return; }
+    if (DUAL && !RA ? !st || quietOn : RA && !!st && quietOn) { drawQuiet(); return; }
     if (!st || (waiting && tab !== 'options')) {
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
       if (RA && !st) {                                   // Shantae Link's setup screen, and its tour over it (0.21)
@@ -1934,13 +2086,7 @@
       return;
     }
     ctx.fillStyle = '#0c0418'; ctx.fillRect(0, 0, W, H);
-    if (credits && !(report && report.shut)) {                 // 0.65: a card shut with SINGLE SCREEN's panel stays shut
-      cardView = compact && report && report.saved ? 'small' : 'card';
-      if (cardView === 'small') drawCompact(); else endingCard();
-      return;
-    }
     cardView = 'page';
-    sigBox = null;
     if (layout.side && !waiting) { var sp = panel(layout.side.x, layout.side.y, layout.side.w, layout.side.h, 'SHANTAE'); drawStatus(sp); }
     var title = { status: 'SHANTAE', items: 'ITEMS', dances: 'DANCES', world: worldView === 'map' ? 'MAP' : 'SIGNPOSTS', list: 'PROGRESS', options: 'OPTIONS' }[tab];
     var extra = null;
@@ -1974,24 +2120,34 @@
     if (tour) drawTour();                                // last: over everything, its catch-all and buttons on top
   }
 
-  function logical(e) { var r = cv.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) * W / r.width), Math.floor((e.clientY - r.top) * H / r.height)]; }
+  /** Where a finger is, in page pixels: under the CRT's curved glass (0.70, screen.js) the part of the page that's seen there. */
+  function touchAt(e) {
+    var r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, u = x / r.width, v = y / r.height, q = LOOK ? LOOK.from(u, v) : [u, v];
+    if (q[0] !== u || q[1] !== v) { x = q[0] * r.width; y = q[1] * r.height; }       // flat: the sums are the old ones to the last bit
+    return [x * W / r.width, y * H / r.height];
+  }
+  function logical(e) { var q = touchAt(e); return [Math.floor(q[0]), Math.floor(q[1])]; }
   // A tap acts on pointer down, except on areas that can also be dragged (the map): those act on release if the
-  // finger didn't move, and pass the movement on while it does.
+  // finger didn't move, and pass the movement on while it does. Those that open the signing field (lift, 0.67) act on
+  // release wherever the finger is by then, so the field never comes up under a finger that's down.
   var drag = null;
   cv.addEventListener('pointerdown', function (e) {
-    var q = logical(e), sb = sigBox;
-    if (report && sb && q[0] >= sb.x && q[0] < sb.x + sb.w && q[1] >= sb.y && q[1] < sb.y + sb.h) {
-      drawing = { id: e.pointerId, x: q[0], y: q[1] }; sigPlot(q[0], q[1], q[0], q[1]);
-      try { cv.setPointerCapture(e.pointerId); } catch (x) {}
-      draw(); return;
-    }
-    var b = null, bi = -1;
+    // 0.67: while a finger writes (or holds such a button) another does nothing: a resting palm. Nor does anything for 250 ms
+    // after the ending's card, its signing field or its small box came up or went (swapped): the whole press is dropped
+    if (signing !== null || press || performance.now() - swapAt < 250) return;
+    var q = logical(e), b = null, bi = -1;
     for (var i = buttons.length - 1; i >= 0 && !b; i--) {
       var c = buttons[i];
       if (q[0] >= c.x && q[0] < c.x + c.w && q[1] >= c.y && q[1] < c.y + c.h) { b = c; bi = i; }
     }
+    if (!b && padOn) {                                   // the signing field
+      var f = padBox;
+      if (f && q[0] >= f.x && q[0] < f.x + f.w && q[1] >= f.y && q[1] < f.y + f.h) { strokeStart(e); draw(); }
+      return;
+    }
     if (BIG > 1 && !(b && small(b))) b = nearSmall(q, bi) || b;   // LINK BUTTONS: a near miss of a small button is a tap on it
     if (b) {
+      if (b.lift) { press = { id: e.pointerId, b: b }; try { cv.setPointerCapture(e.pointerId); } catch (x) {} return; }
       if (DUAL && !RA && !b.slot) slotArm = null;                 // save cards: tapping any other button disarms
       if (b.drag) { drag = { b: b, x0: q[0], y0: q[1], x: q[0], y: q[1], moved: false }; try { cv.setPointerCapture(e.pointerId); } catch (x) {} return; }
       b.fn(); draw(); return;
@@ -2012,21 +2168,28 @@
     return best;
   }
   cv.addEventListener('pointermove', function (e) {
-    if (drawing && e.pointerId === drawing.id) {
-      var p = logical(e); sigPlot(drawing.x, drawing.y, p[0], p[1]); drawing.x = p[0]; drawing.y = p[1]; draw(); return;
-    }
+    if (signing !== null) { if (e.pointerId === signing) { strokeMove(e); draw(); } return; }
     if (!drag) return;
     var q = logical(e);
     if (!drag.moved && Math.abs(q[0] - drag.x0) + Math.abs(q[1] - drag.y0) > 5) drag.moved = true;
     if (drag.moved) { drag.b.drag(q[0] - drag.x, q[1] - drag.y); drag.x = q[0]; drag.y = q[1]; draw(); }
   });
   var endDrag = function () { if (!drag) return; var d = drag; drag = null; if (!d.moved) d.b.fn(); draw(); };
-  cv.addEventListener('pointerup', function () { drawing = null; endDrag(); });
-  cv.addEventListener('pointercancel', function () { drag = null; drawing = null; });
+  cv.addEventListener('pointerup', function (e) {
+    if (signing !== null) { if (e.pointerId === signing) { strokeMove(e); signing = null; draw(); } return; }
+    if (press) { if (e.pointerId === press.id) { var b = press.b; press = null; b.fn(); draw(); } return; }
+    endDrag();
+  });
+  cv.addEventListener('pointercancel', function (e) {    // the system took the touch away: the stroke so far stays, a button isn't pressed
+    if (e.pointerId === signing) signing = null;
+    if (press && e.pointerId === press.id) press = null;
+    drag = null;
+  });
 
   tab = load('sd.tab', 'status'); if (tab === 'items') tab = 'status';   // 0.9: items live on the SHANTAE tab
   if (tab === 'dances') tab = 'world';                                  // 0.15: dances pop up on Select
   loadRom(); resize();
+  sendCards();                                                          // 0.67: the signed cards this page has, to the app's menus
   setInterval(tick, 100);
   // Shantae Link 0.10: between ticks, while she moves on the map, just the marker and camera (as Xenogears Link's light polls)
   if (RA) setInterval(function () {

@@ -1,0 +1,349 @@
+Android's classes as far as GameView, LookView and MainActivity.applyLook use them, for tests/look/screen_look.py's "view" mode: the app's own
+compiled classes run over these on the PC. Each part goes into the file its line names. Behaviour that matters here is Android's: a view is drawn
+again only when something asked for it, a surface lies behind the window and shows through where a view above it draws nothing, its GL runs on a
+thread of its own, a hidden view has no surface, a view that changes windows gets a new GL context. Never in the app.
+//// android/view/Ui.java
+package android.view;
+
+import java.util.PriorityQueue;
+
+/** Not Android's: the UI thread's queue, on a clock of the test's own. */
+public final class Ui {
+    public static volatile Thread thread;
+    private static long now = 100000, order;
+    private static final PriorityQueue<long[]> due = new PriorityQueue<long[]>((a, b) -> a[0] != b[0] ? Long.compare(a[0], b[0]) : Long.compare(a[1], b[1]));
+    private static final java.util.HashMap<Long, Runnable> jobs = new java.util.HashMap<Long, Runnable>();
+    public static synchronized void post(Runnable r, long ms) { long n = order++; jobs.put(n, r); due.add(new long[] { now + ms, n }); }
+    public static synchronized long now() { return now; }
+    public static void check(String what) { if (Thread.currentThread() != thread) throw new IllegalStateException(what + " off the UI thread"); }
+    private static synchronized Runnable next(long end) {
+        long[] d = due.peek();
+        if (d == null || d[0] > end) { now = Math.max(now, end); return null; }
+        due.poll(); now = Math.max(now, d[0]); return jobs.remove(d[1]);
+    }
+    /** ms go by: everything due in them, in order. */
+    public static void run(long ms) { check("run"); long end = now() + ms; for (Runnable r; (r = next(end)) != null; ) r.run(); }
+    public static synchronized int waiting() { return due.size(); }
+}
+//// android/view/View.java
+package android.view;
+
+import android.content.Context;
+import android.graphics.Canvas;
+
+public class View {
+    public static final int VISIBLE = 0, INVISIBLE = 4, GONE = 8;
+    private int w, h, vis, back;
+    private boolean asked;                       // a redraw is on its way (Android gathers them too)
+    public boolean dirty = true;
+    public int drawn;                            // how often it has been
+    public View(Context c) { }
+    public final int getWidth() { return w; }
+    public final int getHeight() { return h; }
+    public void size(int w, int h) { Ui.check("layout"); if (w == this.w && h == this.h) return; this.w = w; this.h = h; dirty = true; }
+    public void setBackgroundColor(int c) { Ui.check("setBackgroundColor"); back = c; dirty = true; }
+    public void setFocusable(boolean f) { }
+    public int getVisibility() { return vis; }
+    public void setVisibility(int v) { Ui.check("setVisibility"); vis = v; }
+    public void invalidate() { Ui.check("invalidate"); dirty = true; }
+    public void postInvalidate() { postInvalidateDelayed(0); }
+    public void postInvalidateOnAnimation() { synchronized (this) { if (asked) return; asked = true; } Ui.post(new Runnable() { public void run() { synchronized (View.this) { asked = false; } dirty = true; } }, 0); }
+    public void postInvalidateDelayed(long ms) { Ui.post(new Runnable() { public void run() { dirty = true; } }, ms); }
+    public boolean post(Runnable r) { Ui.post(r, 0); return true; }
+    protected void onDraw(Canvas c) { }
+    /** Its own drawing from nothing, as a view's display list is made. */
+    public Canvas record() { Ui.check("draw"); dirty = false; drawn++; Canvas c = new Canvas(w, h); if (back >>> 24 != 0) c.drawColor(back); onDraw(c); return c; }
+    public void attached() { }
+    public void detached() { }
+}
+//// android/view/ViewGroup.java
+package android.view;
+
+import android.content.Context;
+import java.util.ArrayList;
+
+public abstract class ViewGroup extends View {
+    public static class LayoutParams { public int width, height; public LayoutParams(int w, int h) { width = w; height = h; } }
+    public final ArrayList<View> children = new ArrayList<View>();
+    public ViewGroup(Context c) { super(c); }
+    public void addView(View v, ViewGroup.LayoutParams p) { addView(v, -1, p); }
+    public void addView(View v, int at, ViewGroup.LayoutParams p) {
+        Ui.check("addView");
+        if (children.contains(v)) throw new IllegalStateException("The specified child already has a parent.");
+        if (p.width != -1 || p.height != -1) throw new IllegalArgumentException("the test only knows children that fill");
+        children.add(at < 0 ? children.size() : at, v); v.attached(); v.size(getWidth(), getHeight());
+    }
+    public int indexOfChild(View v) { return children.indexOf(v); }
+    public int getChildCount() { return children.size(); }
+    @Override public void size(int w, int h) { super.size(w, h); for (View v : children) v.size(w, h); }
+}
+//// android/widget/FrameLayout.java
+package android.widget;
+
+import android.content.Context;
+import android.view.ViewGroup;
+
+public class FrameLayout extends ViewGroup {
+    public static class LayoutParams extends ViewGroup.LayoutParams { public LayoutParams(int w, int h) { super(w, h); } }
+    public FrameLayout(Context c) { super(c); }
+}
+//// android/opengl/GLSurfaceView.java
+package android.opengl;
+
+import android.content.Context;
+import android.view.View;
+import java.nio.ByteBuffer;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+public class GLSurfaceView extends View {
+    public interface Renderer { void onSurfaceCreated(GL10 g, EGLConfig c); void onSurfaceChanged(GL10 g, int w, int h); void onDrawFrame(GL10 g); }
+    public static final int RENDERMODE_WHEN_DIRTY = 0, RENDERMODE_CONTINUOUSLY = 1;
+    private final Object mon = new Object();
+    private Renderer to;
+    private Thread gl;
+    private boolean want, surface, paused, quit, resized, busy, there, chosen, keep;
+    private int w, h, version, mode = RENDERMODE_CONTINUOUSLY;
+    public volatile int[] shown;                 // what its surface shows, ARGB; null with nothing drawn on it yet
+    public volatile Throwable error;
+    public volatile int draws, contexts;
+
+    public GLSurfaceView(Context c) { super(c); }
+    private void before(String what) { if (to != null) throw new IllegalStateException(what + ": setRenderer has already been called for this instance."); }
+    private void after(String what) { if (to == null) throw new NullPointerException(what + " before setRenderer"); }
+    public void setEGLContextClientVersion(int v) { before("setEGLContextClientVersion"); version = v; }
+    public void setEGLConfigChooser(int r, int g, int b, int a, int depth, int stencil) { before("setEGLConfigChooser"); chosen = r == 8 && g == 8 && b == 8; }
+    public void setPreserveEGLContextOnPause(boolean k) { keep = k; }
+    public void setRenderer(Renderer r) { before("setRenderer"); to = r; start(); }
+    public void setRenderMode(int m) { after("setRenderMode"); synchronized (mon) { mode = m; mon.notifyAll(); } }
+    public void requestRender() { after("requestRender"); synchronized (mon) { want = true; mon.notifyAll(); } }
+    public void onPause() { after("onPause"); synchronized (mon) { paused = true; mon.notifyAll(); idle(); } }
+    public void onResume() { after("onResume"); synchronized (mon) { paused = false; want = true; mon.notifyAll(); } }
+
+    // its surface comes and goes with the view: its window, its size, and whether it's shown
+    private void surface() {
+        synchronized (mon) {
+            boolean s = there && getVisibility() == VISIBLE && getWidth() > 0 && getHeight() > 0;
+            if (s && (!surface || w != getWidth() || h != getHeight())) { w = getWidth(); h = getHeight(); resized = want = true; shown = null; }
+            surface = s; mon.notifyAll();
+            if (!s) { idle(); shown = null; }
+        }
+    }
+    @Override public void size(int w, int h) { super.size(w, h); surface(); }
+    @Override public void setVisibility(int v) { super.setVisibility(v); surface(); }
+    @Override public void attached() { there = true; if (gl == null) start(); surface(); }
+    @Override public void detached() { there = false; surface(); synchronized (mon) { quit = true; mon.notifyAll(); } try { gl.join(10000); } catch (InterruptedException e) { } if (gl.isAlive()) throw new IllegalStateException("the GL thread won't end"); gl = null; }
+    private void idle() { try { long end = System.nanoTime() + 20000000000L; while (busy) { mon.wait(100); if (System.nanoTime() > end) throw new IllegalStateException("stuck: the UI thread waits for the GL one"); } } catch (InterruptedException e) { } }
+    private void start() { quit = false; want = true; gl = new Thread("GLThread") { public void run() { loop(); } }; gl.setDaemon(true); gl.start(); }
+
+    private void loop() {
+        boolean context = false; ByteBuffer b = null;
+        try {
+            for (;;) {
+                boolean fresh; int W, H;
+                synchronized (mon) {
+                    while (!quit && !(surface && !paused && (want || mode == RENDERMODE_CONTINUOUSLY))) { busy = false; mon.notifyAll(); mon.wait(); }
+                    if (quit) return;
+                    busy = true; want = false; fresh = resized; resized = false; W = w; H = h;
+                }
+                if (!context) {
+                    if (version != 2 || !chosen || !keep) throw new IllegalStateException("not set up as the app means to");
+                    if (!GLES20.start(W, H)) throw new IllegalStateException("no GLES 2 on this PC");
+                    context = true; contexts++; to.onSurfaceCreated(null, null); fresh = true;
+                } else if (fresh && !GLES20.resize(W, H)) throw new IllegalStateException("no new surface");
+                if (fresh) to.onSurfaceChanged(null, W, H);
+                to.onDrawFrame(null);
+                if (b == null || b.capacity() != W * H * 4) b = ByteBuffer.allocateDirect(W * H * 4); GLES20.read(W, H, b);
+                int[] p = new int[W * H];
+                for (int y = 0; y < H; y++) for (int x = 0, o = (H - 1 - y) * W * 4; x < W; x++, o += 4) p[y * W + x] = 0xFF000000 | (b.get(o) & 255) << 16 | (b.get(o + 1) & 255) << 8 | b.get(o + 2) & 255;
+                synchronized (mon) { if (surface && W == w && H == h) shown = p; }
+                draws++;
+            }
+        } catch (Throwable e) { error = e; } finally { synchronized (mon) { busy = false; mon.notifyAll(); } }
+    }
+    /** Not Android's: until its thread has nothing left to draw. */
+    public void settle() {
+        synchronized (mon) {
+            long end = System.nanoTime() + 20000000000L;
+            try { while (error == null && (busy || want && surface && !paused)) { mon.wait(100); if (System.nanoTime() > end) throw new IllegalStateException("stuck: the GL thread"); } } catch (InterruptedException e) { }
+        }
+        if (error != null) throw new RuntimeException("on the GL thread", error);
+    }
+}
+//// android/os/SystemClock.java
+package android.os;
+
+public final class SystemClock { public static long uptimeMillis() { return android.view.Ui.now(); } }
+//// android/util/Log.java
+package android.util;
+
+public final class Log { public static volatile String last = ""; public static int e(String tag, String s) { last = s; return 0; } }
+//// android/graphics/Rect.java
+package android.graphics;
+
+public final class Rect {
+    public int left, top, right, bottom;
+    public Rect() { }
+    public Rect(int l, int t, int r, int b) { set(l, t, r, b); }
+    public void set(int l, int t, int r, int b) { left = l; top = t; right = r; bottom = b; }
+    public int width() { return right - left; }
+    public int height() { return bottom - top; }
+}
+//// android/graphics/RectF.java
+package android.graphics;
+
+public class RectF {
+    public float left, top, right, bottom;
+    public RectF() { }
+    public RectF(float l, float t, float r, float b) { set(l, t, r, b); }
+    public void set(float l, float t, float r, float b) { left = l; top = t; right = r; bottom = b; }
+    public final float width() { return right - left; }
+    public final float height() { return bottom - top; }
+}
+//// android/graphics/Region.java
+package android.graphics;
+
+public class Region { public enum Op { DIFFERENCE, INTERSECT, UNION, XOR, REVERSE_DIFFERENCE, REPLACE } }
+//// android/graphics/PorterDuff.java
+package android.graphics;
+
+public class PorterDuff { public enum Mode { CLEAR, SRC, SRC_OVER, SRC_IN } }
+//// android/graphics/ColorFilter.java
+package android.graphics;
+
+public class ColorFilter { }
+//// android/graphics/PorterDuffColorFilter.java
+package android.graphics;
+
+public class PorterDuffColorFilter extends ColorFilter {
+    final int color;
+    public PorterDuffColorFilter(int c, PorterDuff.Mode m) { if (m != PorterDuff.Mode.SRC_IN) throw new IllegalArgumentException("SRC_IN only"); color = c; }
+}
+//// android/graphics/Matrix.java
+package android.graphics;
+
+public class Matrix {
+    float sx = 1, sy = 1, tx, ty;
+    public void reset() { sx = sy = 1; tx = ty = 0; }
+    public void setScale(float x, float y) { sx = x; sy = y; tx = ty = 0; }
+    public boolean postTranslate(float x, float y) { tx += x; ty += y; return true; }
+}
+//// android/graphics/Shader.java
+package android.graphics;
+
+public class Shader {
+    public enum TileMode { CLAMP, REPEAT, MIRROR }
+    float sx = 1, sy = 1, tx, ty;
+    public void setLocalMatrix(Matrix m) { sx = m.sx; sy = m.sy; tx = m.tx; ty = m.ty; }
+}
+//// android/graphics/BitmapShader.java
+package android.graphics;
+
+public class BitmapShader extends Shader {
+    final Bitmap b;
+    public BitmapShader(Bitmap b, Shader.TileMode x, Shader.TileMode y) { if (x != TileMode.REPEAT || y != TileMode.REPEAT) throw new IllegalArgumentException("REPEAT only"); this.b = b; }
+    int at(float x, float y) { return b.at(Math.floorMod((int) Math.floor((x - tx) / sx), b.w), Math.floorMod((int) Math.floor((y - ty) / sy), b.h)); }
+}
+//// android/graphics/BitmapFactory.java
+package android.graphics;
+
+public class BitmapFactory { public static Bitmap decodeFile(String f) { return null; } }
+//// android/graphics/Bitmap.java
+package android.graphics;
+
+import java.nio.Buffer;
+import java.nio.ByteBuffer;
+
+public final class Bitmap {
+    public enum Config { ALPHA_8, RGB_565, ARGB_4444, ARGB_8888, RGBA_F16, HARDWARE }
+    final int w, h; final Config config; private final int[] px; private final short[] raw; private boolean gone;
+    private Bitmap(int w, int h, Config c) { this.w = w; this.h = h; config = c; px = c == Config.RGB_565 ? null : new int[w * h]; raw = c == Config.RGB_565 ? new short[w * h] : null; }
+    public static Bitmap createBitmap(int w, int h, Config c) { if (w <= 0 || h <= 0) throw new IllegalArgumentException("width and height must be > 0"); return new Bitmap(w, h, c); }
+    public int getWidth() { return w; }
+    public int getHeight() { return h; }
+    public void recycle() { gone = true; }
+    public void setPixel(int x, int y, int c) { px[y * w + x] = c; }
+    private ByteBuffer pixels(Buffer b) { if (gone) throw new IllegalStateException("Can't use a recycled bitmap"); if (b.remaining() < w * h * 2) throw new RuntimeException("Buffer not large enough for pixels"); return (ByteBuffer) b; }
+    public void copyPixelsFromBuffer(Buffer b) { ByteBuffer s = pixels(b); for (int i = 0; i < raw.length; i++) raw[i] = s.getShort(); }
+    public void copyPixelsToBuffer(Buffer b) { ByteBuffer s = pixels(b); for (short v : raw) s.putShort(v); }
+    int at(int x, int y) {
+        if (gone) throw new RuntimeException("Canvas: trying to use a recycled bitmap");
+        if (raw == null) return px[y * w + x];
+        int v = raw[y * w + x] & 0xFFFF;
+        return 0xFF000000 | Math.round((v >> 11) * 255 / 31f) << 16 | Math.round((v >> 5 & 63) * 255 / 63f) << 8 | Math.round((v & 31) * 255 / 31f);
+    }
+}
+//// android/graphics/Paint.java
+package android.graphics;
+
+public class Paint {
+    public static final int ANTI_ALIAS_FLAG = 1, FILTER_BITMAP_FLAG = 2;
+    public enum Style { FILL, STROKE, FILL_AND_STROKE }
+    int color = 0xFF000000; float stroke; Style style = Style.FILL; Shader shader; ColorFilter filter;
+    public Paint() { }
+    public Paint(int flags) { }
+    public void setFilterBitmap(boolean f) { }
+    public void setDither(boolean d) { }
+    public void setColor(int c) { color = c; }
+    public void setStyle(Style s) { style = s; }
+    public void setStrokeWidth(float w) { stroke = w; }
+    public Shader setShader(Shader s) { shader = s; return s; }
+    public ColorFilter setColorFilter(ColorFilter f) { filter = f; return f; }
+}
+//// android/graphics/Canvas.java
+package android.graphics;
+
+import java.util.ArrayList;
+
+public class Canvas {
+    public final int w, h; public final int[] px;                 // ARGB, premultiplied; 0 where nothing is drawn
+    private boolean[] shut;                                       // outside the clip
+    private final ArrayList<boolean[]> kept = new ArrayList<boolean[]>();
+    public Canvas(int w, int h) { this.w = w; this.h = h; px = new int[w * h]; }
+    /** c, premultiplied, over what's there. */
+    public static int over(int c, int d) {
+        int a = c >>> 24; if (a == 255) return c; if (a == 0) return d;
+        int n = 255 - a, r = 0;
+        for (int s = 0; s < 32; s += 8) r |= Math.min(255, (c >>> s & 255) + ((d >>> s & 255) * n + 127) / 255) << s;
+        return r;
+    }
+    private static int pre(int c, int a) { a = ((c >>> 24) * a + 127) / 255; int r = a << 24; for (int s = 0; s < 24; s += 8) r |= ((c >>> s & 255) * a + 127) / 255 << s; return r; }
+    private void put(int x, int y, int c) { int i = y * w + x; if (shut == null || !shut[i]) px[i] = over(c, px[i]); }
+    private static int from(float v) { return Math.max(0, (int) Math.ceil(v - .5f)); }                // the pixels whose middles are inside
+    private static int to(float v, int most) { return Math.min(most, (int) Math.ceil(v - .5f)); }
+    public int save() { kept.add(shut); return kept.size(); }
+    public void restore() { shut = kept.remove(kept.size() - 1); }
+    public boolean clipRect(RectF r, Region.Op op) {
+        if (op != Region.Op.INTERSECT && op != Region.Op.DIFFERENCE) throw new IllegalArgumentException("Invalid Region.Op - only INTERSECT and DIFFERENCE are allowed");
+        boolean[] n = new boolean[w * h]; int x0 = from(r.left), x1 = to(r.right, w), y0 = from(r.top), y1 = to(r.bottom, h);
+        for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++, i++) n[i] = (shut != null && shut[i]) || (x >= x0 && x < x1 && y >= y0 && y < y1) == (op == Region.Op.DIFFERENCE);
+        shut = n; return true;
+    }
+    public void drawColor(int c) { int p = pre(c, 255); for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) put(x, y, p); }
+    public void drawRect(float l, float t, float r, float b, Paint p) {
+        if (p.style == Paint.Style.STROKE) {
+            float s = p.stroke / 2; Paint f = new Paint(); f.color = p.color;
+            drawRect(l - s, t - s, r + s, t + s, f); drawRect(l - s, b - s, r + s, b + s, f); drawRect(l - s, t + s, l + s, b - s, f); drawRect(r - s, t + s, r + s, b - s, f);
+            return;
+        }
+        int c = pre(p.color, 255);
+        for (int y = from(t), y1 = to(b, h); y < y1; y++) for (int x = from(l), x1 = to(r, w); x < x1; x++) put(x, y, p.shader == null ? c : pre(((BitmapShader) p.shader).at(x + .5f, y + .5f), p.color >>> 24));
+    }
+    public void drawBitmap(Bitmap b, Rect s, Rect d, Paint p) { drawBitmap(b, s, new RectF(d.left, d.top, d.right, d.bottom), p); }
+    public void drawBitmap(Bitmap b, Rect s, RectF d, Paint p) {
+        for (int y = from(d.top), y1 = to(d.bottom, h); y < y1; y++) for (int x = from(d.left), x1 = to(d.right, w); x < x1; x++) {
+            int c = b.at(s.left + Math.min(s.width() - 1, (int) ((x + .5f - d.left) * s.width() / d.width())), s.top + Math.min(s.height() - 1, (int) ((y + .5f - d.top) * s.height() / d.height())));
+            put(x, y, p.filter == null ? pre(c, 255) : pre(((PorterDuffColorFilter) p.filter).color, c >>> 24));
+        }
+    }
+}
+//// com/jack/shantaedual/Native.java
+package com.jack.shantaedual;
+
+/** The core, for GameView: which one it is, and RAM for the readings in the borders. */
+public final class Native {
+    public static final byte[] ram = new byte[0x10000];
+    public static final int PIC_W = 512, PIC_H = 288;
+    public static int backend() { return 0; }
+    public static int peek(int a) { return ram[a & 0xFFFF] & 255; }
+}

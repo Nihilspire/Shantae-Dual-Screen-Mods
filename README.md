@@ -77,7 +77,9 @@ See [Releases](../../releases). What changed in each version: [CHANGELOG.md](CHA
     and play stats.
   - Day and night: a countdown to dusk or dawn, and a night card (double enemy health, fireflies come out, the Zombie
     Caravan only at night).
-  - Boss health on the MAP tab in every boss fight, and an ending card with your run's stats to sign with your finger.
+  - Boss health on the MAP tab in every boss fight, and an ending card with your run's stats to sign with your finger. In
+    Shantae Dual on Android, TAP TO SIGN opens a signing field over the whole screen, and SIGNED CARDS in the menus keeps
+    the cards you've signed.
   - Shop helper: while a shop's list is up, the item under the cursor with its icon, price, how many you have, the
     game's own description, and what stops a buy (too few gems, no more will fit, gear you already have).
   - Quiet screen: during scenes, talk, room changes and on the title, the game's logo, dimmed, with only the FF button.
@@ -102,6 +104,8 @@ See [Releases](../../releases). What changed in each version: [CHANGELOG.md](CHA
   turbo and fast-forward (also a button on the Link screen). Default hotkeys: R1 fast-forward on or off, L1 Link panel,
   L2 / R2 quick save / load, Y / X (the left and top face buttons) turbo B / A. Combos with L3 held: L1 / L2 save / load
   slot 1, R1 fast-forward, X held rewinds.
+- **Screen look** (Shantae Dual on Android): an LCD grid, or a CRT with curved or flat glass, over the game, the Link screen
+  and the menus. Off until you pick one in SETTINGS > DISPLAY > SCREEN LOOK.
 - **Rewind** (Shantae Dual on Android): hold L3 and X, or a key of your own, to step the game back; on by default in
   SETTINGS > GAMEPLAY. The game's own save is never undone.
 - **Saves in and out:** SETTINGS > SYSTEM > IMPORT SAVE and EXPORT SAVE take or give the game's battery save as an

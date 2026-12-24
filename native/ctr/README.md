@@ -673,7 +673,9 @@ make -C native/ctr GAMBATTE=$HOME/src/gambatte          # -> out/ctr/Shantae Dua
 ```
 Desktop check of the Link screen (in `/home/claude/work/ctr`; the pictures use the ROM's font, so keep them out of
 chat): build `linkhost.c` + `linkscr.c` + `linkmap.c` + `slots.c` + `../gbcore.c` + `../wide.c` + `../extract.c` with
-`out/host/libgambatte.a` (the flags of `native/Makefile`'s host target), then run
+`out/host/libgambatte.a` (the flags of `native/Makefile`'s host target, but without its `-DSD_*` defines: the 3DS build
+has no rewind, RetroAchievements or HD-2D effects, and since Dual 0.68 the host target turns on `SD_GFX` and
+`SD_GFX_CHECK`; Dec 24 2026, the three 3DS tests pass on a linkhost built that way), then run
 `linkhost ROM STATE OUT.ppm [frames] ["x,y;..." taps] [select]`. With `TEXT=1` it also prints every string drawn in
 the last frame as `T x y |text|`, for tests that check words without pictures (`test/caravan3ds.py`, `test/boss3ds.py`,
 `test/states3ds.py`: the menu's steps are in linkhost.c's header). `STANDIN=1` draws the menu with gradient pictures and

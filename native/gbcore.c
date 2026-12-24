@@ -143,10 +143,16 @@ void gb_wide_reset(void);
 static uint16_t wfb[(160 + 2 * GB_WIDE_MAX) * 144];
 static int wfb_w, wide_skip;
 void gb_wide_skip(int skip) { wide_skip = skip; }
+#ifdef SD_GFX                       /* GRAPHICS' effects (0.68, gfxmap.inc): what each pixel of the picture is */
+void gb_gfx_frame(const uint16_t *native, const uint16_t *wide, int w);
+#endif
 void gb_run(void) {
   if (!loaded) return;
   retro_run();
   if (fb_new && !wide_skip) wfb_w = gb_wide_frame(fb, wfb);
+#ifdef SD_GFX
+  if (fb_new && !wide_skip) gb_gfx_frame(fb, wfb, wfb_w);
+#endif
   RW_TAKE();                                   /* REWIND (rewind.c): a state into the history, unless this frame drew a step back */
 }
 const uint16_t *gb_frame(int *w, int *h, int *fresh) {

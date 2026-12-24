@@ -20,7 +20,7 @@ About 10 minutes. Nov 18 results (0.13): Renders\\Link playthrough 0.13\\finding
 import argparse, base64, glob, json, os, shutil, subprocess, sys, time, traceback
 sys.path.insert(0, '/home/claude/work'); sys.path.insert(0, '/home/claude/shantae-dual/tests')
 from playwright.sync_api import sync_playwright
-import mock_ra
+import mock_ra, signcard as SC
 
 ap = argparse.ArgumentParser(); ap.add_argument('out'); ap.add_argument('--size', default='640x480')
 ap.add_argument('--quick', action='store_true', help='fewer areas and sweep spots (a smoke run of the harness)')
@@ -554,32 +554,31 @@ def main():
                 note('Ending card', 'COMPLETION (everything a GBC game can get)', True if row('COMPLETION') == '100%' else None, row('COMPLETION'))
                 note('Ending card', 'TIMES DOWN (one real death in the run)', row('TIMES DOWN') == '1', row('TIMES DOWN'))
                 note('Ending card', 'no DEV CODES USED line in Link', not page.has('DEV CODES USED'), '')
-                # sign: SAVE with nothing drawn, then a stroke, CLEAR, two strokes, SAVE
-                sy = page.find('SIGN YOUR NAME'); P = sy
-                page.click_text('SAVE', exact=True)
-                note('Signature', 'SAVE with an empty box does nothing', page.has('SIGN YOUR NAME') and not page.has('SIGNED'), '')
-                bx, by = sy[1], sy[2] + 10
-                ink = ("(function(){var c=document.getElementById('c'),x=c.getContext('2d').getImageData(%d,%d,%d,40).data,n=0;"
-                       "for(var i=0;i<x.length;i+=4)if(x[i]===248&&x[i+1]===240&&x[i+2]===224)n++;return n})()" % (bx, by, 200))   # the pen: C.white #f8f0e0
-                page.stroke([(bx + 20, by + 10), (bx + 60, by + 20), (bx + 90, by + 8)])
-                n1 = page.ev(ink)
-                page.click_text('CLEAR', exact=True)
-                n2 = page.ev(ink)
-                note('Signature', 'a stroke draws, CLEAR wipes it', n1 > n2 + 20, 'white pixels %d after the stroke, %d after CLEAR' % (n1, n2))
-                page.stroke([(bx + 16, by + 18), (bx + 30, by + 6), (bx + 44, by + 18), (bx + 58, by + 6), (bx + 72, by + 18)])
-                page.stroke([(bx + 90, by + 6), (bx + 90, by + 18), (bx + 110, by + 18)])
+                # sign (TAP TO SIGN, Dual 0.67's page): the field that fills the screen, SAVE with nothing written, a stroke, CLEAR,
+                # three strokes, BACK, then SAVE on the card
+                pg = page.pg; held = lambda: page.ev("JSON.parse(localStorage.getItem('sd.hall') || '[]')")
+                note('Signature', 'TAP TO SIGN on the card, SIGN under it', page.has('TAP TO SIGN') and list(SC.buttons(SC.card(pg))) == ['SIGN'], list(SC.buttons(SC.card(pg))))
+                up = SC.open_pad(pg); pad = SC.card(pg)['pad']
+                note('Signature', 'a tap opens the signing field over the whole page', up and pad['w'] >= 0.95 * page.WH()[0], pad and 'field %dx%d of %s' % (pad['w'], pad['h'], page.WH()))
+                keep(page, 'signing field'); page.shot('signing_field'); offcanvas(page, 'signing field')
+                SC.press(pg, 'SAVE')
+                note('Signature', 'SAVE with nothing written does nothing', page.has('WRITE ANYWHERE IN THE BOX') and SC.card(pg)['view'] == 'pad' and not held(), '')
+                SC.strokes(pg, [[(0.1, 0.5), (0.4, 0.3), (0.6, 0.6)]]); n1 = SC.card(pg)['report']['strokes']
+                SC.press(pg, 'CLEAR'); n2 = SC.card(pg)['report']['strokes']
+                note('Signature', 'a stroke draws, CLEAR wipes it', n1 == 1 and n2 == 0 and page.has('SIGN YOUR CARD'), '%d after the stroke, %d after CLEAR' % (n1, n2))
+                SC.strokes(pg); page.shot('signing_field_written')
+                SC.press(pg, 'BACK', SC.WAIT)
+                note('Signature', 'BACK: the card again, its ink not saved', page.has('NOT SAVED YET') and list(SC.buttons(SC.card(pg))) == ['SAVE'] and not held(), page.strings()[-6:])
                 page.shot('ending_card_signed_before_save')
-                page.click_text('SAVE', exact=True)
-                hall = page.ev("JSON.parse(localStorage.getItem('sd.hall') || '[]')")
-                ok = page.has('SIGNED') and not page.has('CLEAR') and len(hall) == 1 and hall[0].get('sig', '').startswith('data:image/png')
+                SC.press(pg, 'SAVE'); hall = held()
+                ok = page.has('SIGNED') and not page.has('NOT SAVED YET') and len(hall) == 1 and hall[0].get('u') == 1 and len(hall[0].get('s', [])) == len(SC.STROKES)
                 note('Signature', 'SAVE keeps the run (sd.hall) and the card says SIGNED', ok,
-                     'hall: %d entries, %s' % (len(hall), {k: v for k, v in (hall[0].items() if hall else []) if k != 'sig'}))
-                page.stroke([(bx + 130, by + 6), (bx + 160, by + 18)])
-                hall2 = page.ev("JSON.parse(localStorage.getItem('sd.hall') || '[]')")
-                note('Signature', 'no drawing after SAVE', hall2 == hall, '')
+                     'hall: %d entries, %s' % (len(hall), {k: v for k, v in (hall[0].items() if hall else []) if k not in ('s', 'rows')}))
+                f = SC.card(pg)['box']['field']
+                page.stroke([(f[0] + 30, f[1] + 16), (f[0] + 60, f[1] + 28)]); pg.wait_for_timeout(SC.WAIT); n3 = SC.card(pg)['report']['strokes']
+                SC.press(pg, 'BACK', SC.WAIT)
+                note('Signature', 'a stroke on the saved card draws nothing: it opens the field', n3 == len(SC.STROKES) and held() == hall and page.has('SIGNED'), n3)
                 keep(page, 'ending card signed'); page.shot('ending_card_signed'); sig_done = True
-                if hall:
-                    open(os.path.join(OUT, 'signature_saved.png'), 'wb').write(base64.b64decode(hall[0]['sig'].split(',')[1]))
         still = page.has('QUEST COMPLETE')
         note('Ending card', 'still up on THE END (last dump, state $%02X)' % ds[-1].state, still, '')
         if card_at is None: note('Ending card', 'shown during the credits', False, 'never appeared')
@@ -611,7 +610,7 @@ def main():
             p2.sub('MONSTERS'); offcanvas(p2, 'monsters %dx%d' % size); p2.shot('monsters_%dx%d' % size)
             if cred: p2.feed(ce[min(len(ce) - 1, cred[0] + 3)], 800)
             keep(p2, 'ending %dx%d' % size); offcanvas(p2, 'ending %dx%d' % size); p2.shot('ending_card_%dx%d' % size)
-            note('Layouts', 'ending card at %dx%d' % size, p2.has('QUEST COMPLETE') and (p2.has('SIGN YOUR NAME') or p2.has('SIGNED')), [s for s in p2.strings()][:8])
+            note('Layouts', 'ending card at %dx%d' % size, p2.has('QUEST COMPLETE') and (p2.has('TAP TO SIGN') or p2.has('SIGNED')), [s for s in p2.strings()][:8])
             if p2.errs: note('Layouts', 'page errors at %dx%d' % size, False, p2.errs[:3])
         br.close()
     # ------------------------------------------------------------ report

@@ -19,6 +19,9 @@ import java.util.List;
  *  - Single screen: game fills the window (16:9 borders around it); optional Link side panel or full overlay.
  *  - LAYOUT: SINGLE SCREEN, chosen in settings, ahead of all of the above: the game fills the window, and an arrow on its right edge
  *    slides Link in over it (MainActivity.setPanel). On a spanned Duo the window is treated as one screen.
+ * While the end card's signing field is open (0.67, MainActivity.panelFull) the Link pane has the whole of the screen it's on:
+ * the window in SINGLE SCREEN, with the side panel and in a SPLIT with no gap (one screen cut in two); its own half across a
+ * hinge or a HINGE GAP (two screens). On a second display it has that display already. The game's pane keeps its place under it.
  */
 final class DualLayout extends ViewGroup {
     final MainActivity act;
@@ -63,6 +66,7 @@ final class DualLayout extends ViewGroup {
         act.panelArrow.layout(W - aw, (H - ah) / 2, W, (H - ah) / 2 + ah);
         act.setHud();
         act.syncPanel();
+        if (act.panelFull && !act.linkVisibleSomewhere()) act.ui.post(act.foldGone);
     }
 
     private void compute(int W, int H) {
@@ -70,7 +74,10 @@ final class DualLayout extends ViewGroup {
         if (act.singleScreen()) {
             hinge = null; split = 0; side = false; hingeSource = "";
             gRect = new Rect(0, 0, W, H);
-            if (act.panelCompact) {               // 0.65: the signed end card, small, beside the arrow
+            if (act.panelFull) {                  // 0.67: the end card's signing field
+                panelW = W;
+                kRect = new Rect(0, 0, W, H);
+            } else if (act.panelCompact) {        // 0.65: the signed end card, small, beside the arrow
                 panelW = PanelGeom.compactW(W, H);
                 int ch = PanelGeom.compactH(W, H);
                 kRect = new Rect(W - panelW, (H - ch) / 2, W, (H - ch) / 2 + ch);
@@ -120,6 +127,8 @@ final class DualLayout extends ViewGroup {
             } else how = "single";
         } else how = "single";
         if (k != null && swap) { Rect tmp = g; g = k; k = tmp; }
+        // 0.67: the end card's signing field. With a second display the page is there, and a forced SPLIT's pane here is empty
+        if (act.panelFull && k != null && act.presentation == null && (side || how.equals("split") && act.prefs.getInt("gap", 0) == 0)) k = new Rect(0, 0, W, H);
         gRect = g; kRect = k;
         if (act.presentation != null && split == 0 && !side) linkMode = 0;
         else if (k != null) linkMode = 1;
