@@ -82,7 +82,7 @@ Two faults of the shader the Duals share, found and mended first in Koudelka Dua
 - **LCD GRID:** the shader asked whether the middle of a screen pixel lay in a dark line, so at sizes that aren't whole numbers some lines
   came out faint or weren't there at all: on the Link screen and in the menus on a 1920 x 1080 screen (4.5 screen pixels to one of the
   page's), in the game on the Konkr (4.44). Now a screen pixel takes the share of the line that lies in it. The weakest line has 98% of the
-  strongest's strength or more; 84% on the Konkr's pages (2.67), which had 17%. The lines are a little softer for it.
+  strongest's strength or more, on the Konkr's pages (2.67) too, where some weren't there at all before. The lines are a little softer for it.
 - **CRT CURVED and CRT FLAT:** a scanline is wider where the picture is bright, and carried more light for it: patches of one color came out
   at 0.80 to 1.18 of their light, dark ones low and pale ones high. Now they're at 0.96 to 1.02, and near-white ones at 0.87
   or more (no lit part of a pattern can be brighter than the screen).
