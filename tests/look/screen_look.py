@@ -7,11 +7,13 @@ over the game, the Link screen and the menus.
     python3 -u tests/look/screen_look.py link [NAME ...]  the Link page in headless Chromium, at SHAPES' names (all of them without one)
     python3 -u tests/look/screen_look.py sign             the end card: the signing field under the glass, the small signed card, and pages with no look to draw
     python3 -u tests/look/screen_look.py menu             the launcher and the pause menu
+    python3 -u tests/look/screen_look.py even             the light patch by patch and the lines one by one, at every size the app draws at (look_even.py)
     python3 -u tests/look/screen_look.py same OLDASSETS [link|menu]   Off: the pages to the bit as OLDASSETS (0.69's app/assets) draws them
     python3 -u tests/look/screen_look.py pics OUTDIR      pictures to look at. They hold game art: ..\\Renders or WSL only
 
 Each takes about a minute or less, and they can run side by side (two with a browser at a time). What's held:
-  both shaders are the same text; the light with a look on is 0.8 to 1.15 of the light without (as light, not colour values);
+  both shaders are the same text; the light with a look on is 0.8 to 1.15 of the light without (as light, not colour values), and
+  each flat patch's within 6% of it, but for the palest; the lines all alike, at any scale;
   a line for each of the game's rows, and for each of the page's; no pattern at 1.5 screen pixels to one; the curved CRT's corners dark, the flat one's not;
   the picture where GameView would put it, black round it; one picture a draw, in order; the same after a new GL context;
   the picture handed back when it goes off; taps and the pen land where a thing is seen, by the test's own sums; a lost context, or no
@@ -393,6 +395,28 @@ def menu():
         print('%d taps a flat page would have missed' % told); ck(told >= 12, 'the taps tell bent from flat', told); ck(not real(errs), 'menu: errors', real(errs)[:3]); b.close()
 
 
+def even():
+    """each look's light patch by patch, and its lines one by one (look_even.py): ScreenLook's own drawing at every screen's size, and screen.js over every page's"""
+    import look_even as E
+    from playwright.sync_api import sync_playwright
+    d = tempfile.mkdtemp(prefix='sdlook_')
+    try:
+        L = Look(d); wide = lambda W, H, rows: max(160, (rows * W // H) & ~1)
+        cases = [(s, z, max(160, min(256, wide(*z, 144))), 144, 0) for s, z in E.SCREENS.items()] + [(s, z, 160, 144, 0) for s, z in E.SCREENS.items() if s in ('Pocket Duo, Thor', 'Konkr', 'Surface Duo')]      # WIDE VIEW, and the Game Boy's own
+        cases += [('Konkr, whole pixels', (960, 640), 160, 144, 1), ('3 to 1', (480, 432), 160, 144, 0), ('3.2 to 1', (512, 461), 160, 144, 0)] + [('VIEW SIZE LARGEST', (1920, 1080), 384, 216, 0), ('VIEW SIZE LARGEST, Konkr', (960, 640), 324, 216, 0)]
+        for s, z, w, h, i in cases:
+            x, y, W, H_ = E.place(z, w, h, i)
+            for k in E.KINDS: E.judge(ck, s, L.picture(E.card(w, h), z, k, 0, i)[y:y + H_, x:x + W], w, h, k, of565)
+        L.p.stdin.close(); L.p.wait(10)
+    finally: shutil.rmtree(d)
+    js = ROOT + '/app/assets/link/screen.js'
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=GL)
+        E.pages(ck, b, js, 'SdScreen', {'Link, Pocket Duo': (320, 240, 1280, 960), 'Link, Thor': (256, 223, 1239, 1080), 'Link, Konkr': (360, 240, 960, 641), 'Link, Surface Duo': (256, 341, 1350, 1800), 'Link, Pocket S': (427, 240, 2559, 1440), 'Link above': (427, 240, 1920, 1080)}, 'show(c, w, h)')
+        E.pages(ck, b, js, 'SdScreen', {'menu above': (427, 240, 1920, 1080), 'menu, Pocket Duo below': (320, 240, 1280, 960), 'menu, Thor below': (275, 240, 1239, 1080), 'menu, Konkr': (360, 240, 960, 641), 'menu, Surface Duo': (256, 341, 1350, 1800), 'menu, Pocket S': (427, 240, 2559, 1440)})
+        b.close()
+
+
 FREEZE = "(function(){var t=1766600000000,D=Date,sd=7;function F(a){return arguments.length?new D(a):new D(t);}F.now=function(){return t;};F.prototype=D.prototype;F.UTC=D.UTC;F.parse=D.parse;window.Date=F;var p=5000;performance.now=function(){return p;};window.__step=function(ms){t+=ms;p+=ms;};Math.random=function(){sd=sd*16807%2147483647;return sd/2147483647;};window.__ticks=[];window.setInterval=function(f){__ticks.push(f);return __ticks.length;};window.requestAnimationFrame=function(){return 1;};})();"
 TICK = 'for(var i=0;i<%d;i++){__step(100);__ticks.forEach(function(f){f();});}'          # the clock goes on only with the page's own ticks
 GRAB = "document.getElementById('c').toDataURL()+(document.getElementById('pics')?document.getElementById('pics').toDataURL():'')"
@@ -478,6 +502,6 @@ def pics(out):
 
 if __name__ == '__main__':
     what = sys.argv[1] if len(sys.argv) > 1 else ''
-    if what not in ('top', 'view', 'link', 'sign', 'menu', 'same', 'pics'): sys.exit(__doc__)
+    if what not in ('top', 'view', 'link', 'sign', 'menu', 'even', 'same', 'pics'): sys.exit(__doc__)
     globals()[what](*sys.argv[2:])
     print('screen_look', ' '.join([what] + [os.path.basename(a.rstrip('/')) for a in sys.argv[2:]]), n, 'checks', 'PASS' if not bad else '%d FAILED' % len(bad)); sys.exit(bool(bad))

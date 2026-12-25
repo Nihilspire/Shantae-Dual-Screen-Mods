@@ -49,7 +49,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.zip.CRC32;
 
 public class MainActivity extends Activity {
-    static final String VERSION = "0.70";
+    static final String VERSION = "0.71";
     static final String ALPHA = "0.1-alpha";   // the recomp build's own number (tools/build_recomp_apk.sh)
     static String version() { return Native.backend() == 1 ? ALPHA : VERSION; }
     static final int PICK_ROM = 1;

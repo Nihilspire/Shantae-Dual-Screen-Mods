@@ -1,4 +1,4 @@
-# Shantae Dual 0.70
+# Shantae Dual 0.71
 
 One APK: Shantae (USA) for Game Boy Color on one screen, a Shantae-styled Link screen on the other.
 Built from Metroid Dual 0.45; the NES core is swapped for Game Boy Color and the rest keeps the same structure.
@@ -77,6 +77,19 @@ room (menus, maps, the title, fades) shows the normal 2D picture).
 - **GBA MODE** (on by default, applies after RESET or a new start): Gambatte's GBA hardware mode, the game's own
   "GBA ENHANCED" mode: brighter colours and the Tinkerbat transformation.
 
+## Screen look: even lines, even light (0.71)
+Two faults of the shader the Duals share, found and mended first in Koudelka Dual 0.14 (Dec 24).
+- **LCD GRID:** the shader asked whether the middle of a screen pixel lay in a dark line, so at sizes that aren't whole numbers some lines
+  came out faint or weren't there at all: on the Link screen and in the menus on a 1920 x 1080 screen (4.5 screen pixels to one of the
+  page's), in the game on the Konkr (4.44). Now a screen pixel takes the share of the line that lies in it. The weakest line has 98% of the
+  strongest's strength or more; 84% on the Konkr's pages (2.67), which had 17%. The lines are a little softer for it.
+- **CRT CURVED and CRT FLAT:** a scanline is wider where the picture is bright, and carried more light for it: patches of one color came out
+  at 0.80 to 1.18 of their light, dark ones low and pale ones high. Now they're at 0.96 to 1.02, and near-white ones at 0.87
+  or more (no lit part of a pattern can be brighter than the screen).
+- **OFF** is 0.70's picture to the bit.
+- **Checked on the PC:** `tests/look/screen_look.py even` is new (435 checks; 0.70's shader fails 145), and the look's other parts pass. Also
+  seen on a Retroid Pocket Duo.
+
 ## Screen look, and HD-2D benched (0.70)
 The user, Dec 24: "Let's bench the HD-2D. I don't see the screen look options. Add the LCD filter, CRT ones then we can publish".
 - **SCREEN LOOK**, SETTINGS > DISPLAY: OFF, LCD GRID, CRT CURVED or CRT FLAT, the Dual Playbook's standard (05 "Screen look"). It's
@@ -98,7 +111,7 @@ The user, Dec 24: "Let's bench the HD-2D. I don't see the screen look options. A
   2 Dual 0.24, which has it from River King Dual.
 - **Shantae Link and the 3DS** don't change. Link's page carries screen.js at its next build but never turns it on: RetroArch
   draws the game there.
-- **Checked on the PC, not on a device yet** (its GPU, the speed, and the surface under the window are for a device): see Test.
+- **Checked on the PC** (see Test); first seen on a device with 0.71.
 
 ## Picking a ROM works again (0.69)
 0.65 to 0.68 refused every ROM with NOT SHANTAE (USA), the right one too: the check read the header's 0x150 bytes, then asked for
@@ -600,6 +613,8 @@ apt: clang lld llvm aapt zipalign apksigner dalvik-exchange openjdk-17-jdk-headl
     full speed (241 checks). It needs a build's `out/apk/gen`. `SHOTS=folder` keeps its screens, which hold nothing from the game.
   - `link [duo|thor|konkr|pocket|small|upright|panel|larger]`, `sign`, `menu`: the pages in headless Chromium: the light, the lines,
     taps and the pen where a thing is seen on curved glass, a lost context and no WebGL (323, 65 and 250 checks).
+  - `even` (0.71): a card of flat patches and flat grey, made up in `look_even.py`, at every size the game and the pages are drawn at:
+    each patch as bright as without the look, each dark line as strong as the next (435 checks).
   - `same OLDASSETS [link|menu]`: with the look off, every page to the bit as an older version's `app/assets` draws it (158 pages
     against 0.69's).
   - `pics OUTDIR`: pictures to look at (game art).
